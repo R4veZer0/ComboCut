@@ -16,6 +16,7 @@
     <a href="#-quick-start">Quick Start</a> ·
     <a href="#-hardware--ai-detection-modes">AI Modes</a> ·
     <a href="#-keyboard-shortcuts">Shortcuts</a> ·
+    <a href="#planned-features">Planned Features</a> ·
     <a href="https://github.com/R4veZer0/ComboCut/wiki">Wiki</a> ·
     <a href="https://github.com/R4veZer0/ComboCut/releases">Releases</a> ·
     <a href="https://github.com/R4veZer0/ComboCut/issues">Report a Bug</a>
@@ -139,7 +140,8 @@ Both **On-Air (OBS Studio)** and **Off-Air (Zero-OBS)** are fully supported in `
 | **[Storage Hygiene &amp; Auto-Updater](https://github.com/R4veZer0/ComboCut/wiki/Storage-Hygiene-and-Auto-Updater)** | `StorageManager` sweeps, `%APPDATA%` layout, pre-release auto-updater |
 | **[Troubleshooting &amp; FAQ](https://github.com/R4veZer0/ComboCut/wiki/Troubleshooting-and-FAQ)** | `ORT load error`, OBS connection, webcam issues, FPS tuning, bug reports |
 | **[Building From Source](https://github.com/R4veZer0/ComboCut/wiki/Building-From-Source)** | Exact npm &amp; prep scripts, icon generation, model download, NSIS build |
-| **[Roadmap &amp; Changelog](https://github.com/R4veZer0/ComboCut/wiki/Roadmap-and-Changelog)** | `v0.3.0` highlights, `v0.2.0` summary, and `v0.4.0` Multi-Track NLE plans |
+| **[Roadmap &amp; Changelog](https://github.com/R4veZer0/ComboCut/wiki/Roadmap-and-Changelog)** | `v0.3.0` highlights, `v0.2.0` summary, and upcoming milestone summary |
+| **[Planned Features](https://github.com/R4veZer0/ComboCut/wiki/Planned-Features)** | Full `v0.4` &rarr; `v1.0 RC` &rarr; `Version 1.0` roadmap &amp; scope |
 
 ---
 
@@ -194,9 +196,19 @@ cmd /c npm run desktop:dist
 
 ---
 
-## Roadmap Snapshot (`v0.4.0`)
+## Planned Features
 
-- **Full Multi-Track NLE Mini-Editor:** B-roll layers, transitions, keyframed punch-in zoom/pan, animated word-by-word captions, speed ramps, and multi-clip compilation exports.
+The path from **v0.3.0 Public Beta** to **Version 1.0** *(internal SemVer uses `1.0.0` / `1.0.0-rc.1` for `electron-updater` compatibility)*:
+
+| Milestone | Theme | Highlights |
+| :--- | :--- | :--- |
+| **`v0.4`** | **Multi-Track Editor &amp; Animated Captions** | Word-level 9:16 karaoke captions, B-roll/SFX lanes, transitions, keyframe zoom, speed ramps, and compilation builder |
+| **`v0.5`** | **Live Chat AI, Smart Framing &amp; Off-Air Scenes** | Live `Chat` velocity AI signal, Facecam chroma key/blur &amp; smart framing, animated/preset watermarks, Off-Air scene presets, and Virtual Camera |
+| **`v0.6`** | **Creator Packaging &amp; Export Presets** | One-click social &amp; size-capped (`&lt; 10 MB` / `&lt; 25 MB`) exports, `.png` thumbnail grabber, local post copy, per-game AI profiles, and clip templates |
+| **`v1.0 RC`** | **Feature Freeze, Hardening &amp; Code Signing** | Multi-GPU &amp; DPI QA, ZIP backup/diagnostics, SignPath code signing, Stable update channel, and launch docs |
+| **`Version 1.0`** | **Stable Public Launch** | RC bug fixes only — no new features added after RC freeze |
+
+**[View the full Planned Features breakdown on the Wiki &rarr;](https://github.com/R4veZer0/ComboCut/wiki/Planned-Features)**
 
 ---
 
