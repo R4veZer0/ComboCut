@@ -1,77 +1,179 @@
-# ComboCut (v0.3.0 Public Beta)
+<div align="center">
+  <img src="client/public/logo.png" alt="ComboCut Logo" width="128" height="128" />
+  <h1>ComboCut</h1>
+  <p><strong>100% local, zero-cost Windows 10/11 live broadcast router, rolling DVR clipper, AI highlight assistant &amp; 9:16 vertical mini-editor</strong></p>
 
-An open-source (MIT License), **100% local, zero-cost** Windows 10/11 live broadcast router, rolling DVR clipper, AI highlight assistant, and short-form clip editor — a free local alternative to Grabyo and Medal.
+  <p>
+    <a href="https://github.com/R4veZer0/ComboCut/releases"><img src="https://img.shields.io/github/v/release/R4veZer0/ComboCut?include_prereleases&label=release&style=flat-square&color=00E5FF" alt="Release" /></a>
+    <a href="https://github.com/R4veZer0/ComboCut/releases"><img src="https://img.shields.io/github/downloads/R4veZer0/ComboCut/total?style=flat-square&color=A855F7" alt="Downloads" /></a>
+    <img src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-1B2030?style=flat-square&logo=windows" alt="Windows 10 / 11 x64" />
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-10B981?style=flat-square" alt="MIT License" /></a>
+    <img src="https://img.shields.io/badge/local%20%26%20free-%240%20%2F%20No%20Cloud-F59E0B?style=flat-square" alt="100% Local & Free" />
+  </p>
 
-- **100% Local & $0 Forever:** No cloud servers, no subscriptions, no forced branding, no telemetry.
-- **2018+ GPU Accelerated:** Auto-detects `h264_nvenc` (NVIDIA RTX 20+), `h264_amf` (AMD RX 5000+), and `h264_qsv` (Intel), with `libx264` CPU fallback, plus Windows DirectML (`onnxruntime-node`) visual AI and Whisper GPU/CPU transcription.
-- **3-Track Audio Without Virtual Cables:** Separates **Game/System**, **Discord/Party Chat**, and **Microphone** using native Windows WASAPI Shared Mode.
+  <p>
+    <a href="#-download--install-windows-1011-x64">Download</a> ·
+    <a href="#-quick-start">Quick Start</a> ·
+    <a href="#-hardware--ai-detection-modes">AI Modes</a> ·
+    <a href="#-keyboard-shortcuts">Shortcuts</a> ·
+    <a href="https://github.com/R4veZer0/ComboCut/wiki">Wiki</a> ·
+    <a href="https://github.com/R4veZer0/ComboCut/releases">Releases</a> ·
+    <a href="https://github.com/R4veZer0/ComboCut/issues">Report a Bug</a>
+  </p>
 
----
-
-## Features at a Glance
-
-- **On-Air Live Broadcast Router & Multi-Destination Restreaming:** Always boots into On-Air Live Standby (`rtmp://127.0.0.1:1935/live/program`) and relays simultaneously to **Twitch**, **YouTube Live**, **Kick**, and custom RTMPS endpoints (with optional `1080p60` GPU downscale for Twitch when streaming `1440p`/`4K`).
-- **Rebuilt Off-Air Capture Engine & Facecam Studio (Zero-OBS):** Instant `<100ms` 60 FPS canvas preview via Electron `desktopCapturer` + `getUserMedia`, zero-restart source hot-swapping, cached DirectShow capability probing (fixing USB webcam MJPEG capture alongside capture cards), and interactive Facecam Studio (drag/resize, corner presets, zoom crop, horizontal mirror, and Rectangle/Rounded/Circle shapes).
-- **Hardware-Aware AI Highlight Funnel & Dynamic Clipping:**
-  - **4 AI Modes:** `Audio + Visual`, `Audio Only`, `Visual Only`, and `Off (Manual Only)` with live VRAM/GPU footprint readouts.
-  - **Event-Gated DirectML + HUD Visual AI & Vocal-Bandpass Audio:** Scores 2s DVR chunks cleanly, slices dynamic 15s–180s narrative/action arcs, generates 25+ moment taxonomy tags and 1-sentence summaries, and supports in-app **Queue Preview** with `-5s`/`+5s` quick trim nudges.
-- **Custom Watermark Studio:** Upload transparent `.png`/`.webp` creator logos, choose bundled or custom `.ttf`/`.otf` fonts, configure Drop Shadow or Rounded Pill backdrops, and set independent `16:9` and `9:16` safe-zone positions with exact preview-to-export parity.
-- **Clip Editor (Phase 1 Foundation):** Frame-accurate timeline scrubber with audio waveform, In/Out trim handles, Split & Delete gap-closing, 3-track audio volume/mute mixer, static text overlays, and non-destructive GPU `.mp4` export.
-- **Responsive Dual-Viewport Stage & Zero-Bloat StorageManager:** Dynamic `16:9` + `9:16` preview scaling for any window size, plus automatic startup/quit buffer cleanup so temporary `.ts` segments and render caches never accumulate on disk.
-- **Single-EXE In-Place Auto-Updater:** Checks GitHub Releases & Pre-Releases (`R4veZer0/ComboCut`) automatically and upgrades in place while preserving `studio.db`, models, and custom watermarks.
-
----
-
-## 1. Download & Install (Windows 10/11 x64)
-
-1. Go to the **[Releases page](https://github.com/R4veZer0/ComboCut/releases)** and download **ONLY `ComboCut-Setup.exe`** (ignore `.blockmap`, `latest.yml`, and `SHA256SUMS.txt` unless verifying hashes).
-2. *(Optional)* Download **`SHA256SUMS.txt`** from the same release and verify your download in PowerShell:
-   ```powershell
-   Get-FileHash .\ComboCut-Setup.exe -Algorithm SHA256
-   ```
-   Confirm the hash matches `SHA256SUMS.txt`.
-3. Double-click **`ComboCut-Setup.exe`** to install or **upgrade an existing `v0.2.0` installation in place** (your `studio.db`, learned AI weights, models, and watermarks are preserved).
-4. **Windows SmartScreen Notice:** Because Public Beta builds are unsigned while awaiting **SignPath Foundation** open-source code-signing approval, Windows may show *"Windows protected your PC"*:
-   - Click **More info**
-   - Click **Run anyway**
-5. Launch **ComboCut** from your Desktop or Start Menu shortcut.
+  <p>
+    <a href="https://github.com/R4veZer0/ComboCut/releases/tag/v0.3.0"><strong>Download ComboCut v0.3.0 (Beta)</strong></a> — Download <strong>ONLY <code>ComboCut-Setup.exe</code></strong>
+  </p>
+</div>
 
 ---
 
-## 2. Quick Setup Guides
+## Why ComboCut
 
-### Option A: OBS Studio Live Mode (On-Air — Recommended for v0.2.0)
-1. Open **OBS Studio -> Settings -> Stream**.
-2. Set **Service** to **Custom...**.
-3. Set **Server** to: `rtmp://127.0.0.1:1935/live`
-4. Set **Stream Key** to: `program`
-5. Open **Settings -> Output -> Streaming** and set **Keyframe Interval** to **`2 s`** (required for 2-second DVR segments).
-6. *(Optional)* Enable **Tools -> WebSocket Server Settings** on port **`4455`** so ComboCut can auto-log scene switches as timeline markers and import your facecam box with **Import Cam from OBS**.
-7. *(Optional Clean Feeds)* Send an uncropped facecam to `rtmp://127.0.0.1:1935/live/cam` or HUD-free gameplay to `rtmp://127.0.0.1:1935/live/clean`.
-
-### Option B: Single-PC & Capture Card Without OBS (Off-Air)
-1. Switch the top bar in ComboCut to **Off-Air**.
-2. Select your monitor/window or DirectShow capture card (plus optional USB Facecam) for instant 60 FPS canvas preview.
-3. Configure Track 1 (**Game**), Track 2 (**Discord**), and Track 3 (**Mic**), then click **Start Off-Air Capture**.
-4. Click **Mark Highlight** (or press `F9` / `Ctrl+Shift+H`) anytime to pin the last 45–90 seconds, or let the AI Approval Queue auto-detect highlights.
+| 100% Local &amp; `$0` Forever | Multi-Vendor GPU Accelerated | 3-Track WASAPI Audio |
+| :--- | :--- | :--- |
+| Zero cloud servers, zero subscriptions, zero forced branding, and zero telemetry. Every frame and clip stays on your PC. | Auto-detects `h264_nvenc` (NVIDIA RTX 20+), `h264_amf` (AMD RX 5000+), and `h264_qsv` (Intel), with `libx264` fallback, DirectML visual AI, and Whisper transcription. | Captures **Game/System**, **Discord/Party Chat**, and **Microphone** as separate tracks in Shared Mode with no virtual audio cables. |
 
 ---
 
-## 3. Keyboard Shortcuts
+## Features Grid
 
-| Shortcut | Action |
+| Feature | What It Does in `v0.3.0` |
 | :--- | :--- |
-| `F9` / `Ctrl + Shift + H` | Global Highlight Pin |
-| `J` / `K` / `L` | Shuttle backward / pause / forward |
-| `I` / `O` | Set clip In and Out points |
-| `S` | Split clip at playhead (Clip Editor) |
-| `Delete` / `Backspace` | Delete selected segment (Clip Editor) |
-| `Ctrl + Z` / `Ctrl + Y` | Undo / Redo (Clip Editor) |
-| `Space` | Play / Pause preview |
+| **On-Air Broadcast Router &amp; Restreamer** | Always boots into On-Air Live Standby (`rtmp://127.0.0.1:1935/live/program`) and relays simultaneously to **Twitch**, **YouTube Live**, **Kick**, and custom RTMP/S endpoints (with optional `1080p60` GPU downscale for Twitch). |
+| **Rebuilt Off-Air Capture Engine** | Zero-OBS capture with `&lt;100ms` 60 FPS native canvas preview, zero-restart source hot-swapping, and cached DirectShow capability probing (`-vcodec mjpeg` for USB webcams alongside capture cards). |
+| **Facecam Studio** | Interactive drag-to-move and corner resize handles, corner presets (`BR` / `BL` / `TR` / `TL`), size (`15%–50%`), zoom/center-crop (`1.0x–2.0x`), horizontal mirror flip, and **Rectangle / Rounded / Circle** frame shapes. |
+| **Hardware-Aware AI Highlight Funnel** | Event-gated DirectML CLIP + HUD delta + vocal-bandpass audio + async Whisper transcription. Slices dynamic `15s–180s` arcs, generates `25+` taxonomy tags &amp; summaries, and supports **Queue Preview** with `-5s`/`+5s` trim nudges. |
+| **Custom Watermark Studio** | `Off` / `Text` / `Logo` / `Logo + Text` modes, `.png`/`.webp` logo uploads, bundled or custom `.ttf`/`.otf` fonts, Drop Shadow or Rounded Pill backdrops, and independent `16:9` &amp; `9:16` safe-zone placement with preview-to-export parity. |
+| **Clip Editor (Phase 1 Foundation)** | Non-destructive edit recipes in `studio.db`, audio waveform scrubber, In/Out trim handles, Split &amp; Delete gap-closing, 1-track or 3-track audio volume/mute mixer, static text overlays, and GPU `.mp4` export. |
+| **Responsive Stage &amp; Zero-Bloat Storage** | `ResizeObserver` dual-viewport scaling for maximized/ultrawide displays, plus `StorageManager` startup &amp; quit sweeps that clear `buffer/`, `temp/`, and `waveforms/` automatically. |
+| **Single-EXE In-Place Auto-Updater** | Checks GitHub Releases &amp; Pre-Releases automatically (`R4veZer0/ComboCut`), shows live download progress and release notes, and upgrades in place while preserving `studio.db`, models, and watermarks. |
 
 ---
 
-## 4. Building From Source (Developers)
+## Download &amp; Install (Windows 10/11 x64)
+
+1. Open the **[Releases page](https://github.com/R4veZer0/ComboCut/releases)** and download **ONLY `ComboCut-Setup.exe`**.
+2. Double-click **`ComboCut-Setup.exe`** to install or **upgrade an existing `v0.2.0` install in place** — your `studio.db`, learned AI weights, `models/`, and `watermarks/` stay intact.
+3. Launch **ComboCut** from your Desktop or Start Menu shortcut.
+
+> **Windows SmartScreen Notice:** Because Public Beta builds are unsigned while awaiting **SignPath Foundation** open-source code-signing approval, Windows may show *"Windows protected your PC"*. Click **More info** &rarr; **Run anyway**.
+>
+> **DirectML Visual AI Prerequisite:** Ensure the **Microsoft Visual C++ 2015–2022 Redistributable (x64)** is installed so `onnxruntime-node` DirectML loads natively on NVIDIA/AMD GPUs (otherwise ComboCut falls back to WASM automatically).
+
+<details>
+<summary><strong>Release Assets Explained &amp; SHA-256 Verification</strong></summary>
+
+| File | Purpose |
+| :--- | :--- |
+| `ComboCut-Setup.exe` | **The only file you need to download** — Windows x64 NSIS installer &amp; in-place updater. |
+| `ComboCut-Setup.exe.blockmap` | Differential update blockmap used by `electron-updater` for fast delta downloads. |
+| `latest.yml` | Auto-updater manifest containing version metadata and SHA-512 verification. |
+| `SHA256SUMS.txt` | Optional SHA-256 checksum for verifying `ComboCut-Setup.exe` locally. |
+
+Verify your download in PowerShell:
+```powershell
+Get-FileHash .\ComboCut-Setup.exe -Algorithm SHA256
+```
+
+</details>
+
+---
+
+## Quick Start
+
+Both **On-Air (OBS Studio)** and **Off-Air (Zero-OBS)** are fully supported in `v0.3.0`:
+
+### Option A: On-Air Mode with OBS Studio
+1. In **OBS Studio &rarr; Settings &rarr; Stream**, set **Service** to **Custom...**, **Server** to `rtmp://127.0.0.1:1935/live`, and **Stream Key** to `program`.
+2. In **Settings &rarr; Output &rarr; Streaming**, set **Keyframe Interval** to **`2 s`** (required for 2-second DVR segments).
+3. *(Optional)* Enable **Tools &rarr; WebSocket Server Settings** on port **`4455`** so ComboCut logs scene switches as markers and enables **Import Cam from OBS**.
+4. *(Optional Tier-2 Clean Feeds)* Publish an uncropped facecam to `rtmp://127.0.0.1:1935/live/cam` or HUD-free gameplay to `rtmp://127.0.0.1:1935/live/clean`.
+
+### Option B: Off-Air Mode Without OBS
+1. Switch the top bar to **Off-Air**.
+2. Choose a monitor/window (`desktopCapturer`) or DirectShow capture card, plus an optional USB Facecam for instant 60 FPS canvas preview.
+3. Configure Track 1 (**Game**), Track 2 (**Discord**), and Track 3 (**Mic**), then click **Start Off-Air Capture**.
+4. Click **Mark Highlight** (or press `F9` / `Ctrl+Shift+H`) anytime, or let the AI Approval Queue detect moments automatically.
+
+---
+
+## Hardware &amp; AI Detection Modes
+
+| Mode | Active Engines | Est. Resource Footprint | Recommended Hardware |
+| :--- | :--- | :--- | :--- |
+| **Audio + Visual** *(Default)* | HUD/Combat delta + DirectML CLIP + Audio/Vocal peaks + async Whisper | `~1.2-1.8 GB VRAM` \| `~10-15% GPU` | RTX 20-series / RX 5700+ |
+| **Audio Only** *(Lightweight)* | Audio RMS + vocal-bandpass (`300–3400 Hz`) + lightweight Whisper | `~250-400 MB VRAM` \| `&lt; 3% GPU` | GTX 10-series / RX 580 / older GPUs |
+| **Visual Only** | HUD/Combat delta + DirectML CLIP classifier (no audio/Whisper) | `~900 MB-1.3 GB VRAM` \| `~8-12% GPU` | No-mic / music-only streams |
+| **Off (Manual Only)** | Background AI paused; manual **Mark Highlight** &amp; global hotkeys active | `0 MB VRAM` \| `0% Background Load` | Maximum FPS / manual clipping only |
+
+---
+
+## Keyboard Shortcuts
+
+| Shortcut | Scope | Action |
+| :--- | :--- | :--- |
+| `F9` / `Ctrl + Shift + H` | Global (Windows) | Pin highlight from rolling DVR buffer |
+| `J` / `K` / `L` | Live / DVR Scrubber | Shuttle backward / pause / shuttle forward |
+| `I` / `O` | Live / DVR Scrubber | Set clip In and Out points |
+| `Ctrl + K` | Live / DVR Scrubber | Split at playhead |
+| `Space` | Clip Editor | Play / Pause preview |
+| `Left` / `Right` | Clip Editor | Step frame / small seek |
+| `S` | Clip Editor | Split active clip at playhead |
+| `Delete` / `Backspace` | Clip Editor | Delete selected segment (closes gap) |
+| `Ctrl + Z` / `Ctrl + Y` | Clip Editor | Undo / Redo edit |
+
+---
+
+## Documentation &amp; Wiki Hub
+
+| Guide | Topics Covered |
+| :--- | :--- |
+| **[Wiki Home](https://github.com/R4veZer0/ComboCut/wiki)** | Overview, 3-minute quick start, and full page directory |
+| **[Installation &amp; Requirements](https://github.com/R4veZer0/ComboCut/wiki/Installation-and-Requirements)** | Hardware specs, VC++ x64, SHA-256 check, SmartScreen, in-place upgrades |
+| **[OBS On-Air &amp; Restreaming](https://github.com/R4veZer0/ComboCut/wiki/OBS-On-Air-and-Restreaming)** | RTMP `:1935`, SRT `:8890`, OBS WebSocket `:4455`, clean feeds, multi-restream |
+| **[Off-Air Capture &amp; Facecam Studio](https://github.com/R4veZer0/ComboCut/wiki/Off-Air-Capture-and-Facecam-Studio)** | Native canvas preview, USB MJPEG fix, 3-track WASAPI, Facecam Studio |
+| **[AI Clipping &amp; Scoring Guide](https://github.com/R4veZer0/ComboCut/wiki/AI-Clipping-and-Scoring-Guide)** | 2-stage DirectML + Whisper funnel, 15s–180s arcs, 4 modes, Queue Preview |
+| **[Watermark Studio](https://github.com/R4veZer0/ComboCut/wiki/Watermark-Studio)** | `.png`/`.webp` logos, custom fonts, shadows/pills, `16:9` &amp; `9:16` safe zones |
+| **[Clip Editor &amp; Shortcuts](https://github.com/R4veZer0/ComboCut/wiki/Clip-Editor-and-Shortcuts)** | Non-destructive trim/split/delete, 3-track mixer, text overlays, GPU export |
+| **[Storage Hygiene &amp; Auto-Updater](https://github.com/R4veZer0/ComboCut/wiki/Storage-Hygiene-and-Auto-Updater)** | `StorageManager` sweeps, `%APPDATA%` layout, pre-release auto-updater |
+| **[Troubleshooting &amp; FAQ](https://github.com/R4veZer0/ComboCut/wiki/Troubleshooting-and-FAQ)** | `ORT load error`, OBS connection, webcam issues, FPS tuning, bug reports |
+| **[Building From Source](https://github.com/R4veZer0/ComboCut/wiki/Building-From-Source)** | Exact npm &amp; prep scripts, icon generation, model download, NSIS build |
+| **[Roadmap &amp; Changelog](https://github.com/R4veZer0/ComboCut/wiki/Roadmap-and-Changelog)** | `v0.3.0` highlights, `v0.2.0` summary, and `v0.4.0` Multi-Track NLE plans |
+
+---
+
+<details>
+<summary><strong>System Requirements</strong></summary>
+
+- **OS:** Windows 10 / 11 (64-bit)
+- **GPU:** NVIDIA RTX 20-series+ (`h264_nvenc`), AMD RX 5000-series+ (`h264_amf`), or Intel Quick Sync (`h264_qsv`); `libx264` CPU fallback included
+- **RAM:** 8 GB minimum (16 GB+ recommended; 32 GB+ for optional RAM-Only DVR buffer)
+- **Runtime:** Microsoft Visual C++ 2015–2022 Redistributable (x64) for native DirectML (`onnxruntime-node`)
+
+</details>
+
+<details>
+<summary><strong>Zero-Bloat Storage &amp; Auto-Updater Details</strong></summary>
+
+- **Automatic Hygiene:** `StorageManager` caps rolling DVR `.ts` segments (`-hls_flags delete_segments+omit_endlist`), skips endless standby `.ts` accumulation, wipes `buffer/`, `temp/`, `previews/`, and `waveforms/` on capture stop, app quit, and crash-proof startup, and rotates logs (`<= 20 MB`, 7 days).
+- **Protected User Data:** `data/studio.db`, `models/`, `watermarks/`, `pinned/`, and `exports/` are never deleted during cache sweeps or in-place updates.
+- **Pre-Release Auto-Updater:** `electron-updater` checks GitHub Releases &amp; Pre-Releases automatically on startup (in installed builds) and every 6 hours, with toggles in **DVR Storage &amp; Settings**.
+
+</details>
+
+<details>
+<summary><strong>Troubleshooting Quick-Hits</strong></summary>
+
+- **`ORT load error` / Visual AI fallback:** Install the **Microsoft Visual C++ 2015–2022 Redistributable (x64)**. If native DirectML cannot load, ComboCut automatically falls back to `onnxruntime-web` WASM.
+- **OBS cannot connect to `rtmp://127.0.0.1:1935/live`:** Ensure ComboCut is running and Windows Firewall isn't blocking `mediamtx.exe` on local loopback/LAN port `1935`.
+- **High GPU load during heavy games:** Switch AI Detection Mode to **Audio Only** (`< 3% GPU`) or **Off (Manual Only)** (`0%`).
+- **Windows SmartScreen warning:** Click **More info** &rarr; **Run anyway** (unsigned public beta).
+
+</details>
+
+<details>
+<summary><strong>Building From Source (Developers)</strong></summary>
 
 Requires Windows 10/11 (x64), Node.js 22+, and .NET Framework 4.x (`csc.exe`, built into Windows):
 
@@ -83,12 +185,26 @@ cmd /c npm run build:wasapi
 cmd /c npm run desktop:dev
 ```
 
-To build the Windows x64 NSIS installer locally (`release\ComboCut-Setup.exe`):
+Build the single fixed-name Windows x64 installer (`release\ComboCut-Setup.exe`):
 ```powershell
 cmd /c npm run desktop:dist
 ```
 
+</details>
+
 ---
 
-## License
-MIT License — see [LICENSE](LICENSE).
+## Roadmap Snapshot (`v0.4.0`)
+
+- **Full Multi-Track NLE Mini-Editor:** B-roll layers, transitions, keyframed punch-in zoom/pan, animated word-by-word captions, speed ramps, and multi-clip compilation exports.
+
+---
+
+<div align="center">
+  <p>
+    <strong>MIT License</strong> ·
+    <a href="LICENSE">LICENSE</a> ·
+    <a href="https://github.com/R4veZer0/ComboCut/issues">GitHub Issues</a> ·
+    <a href="https://github.com/R4veZer0/ComboCut/releases">GitHub Releases</a>
+  </p>
+</div>
