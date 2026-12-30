@@ -1,9 +1,11 @@
-const { app, BrowserWindow, globalShortcut, dialog, ipcMain, shell, Tray, Menu, nativeImage, net } = require('electron');
+const { app, BrowserWindow, globalShortcut, dialog, ipcMain, shell, Tray, Menu, nativeImage, net, desktopCapturer } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
-const { spawn, execFileSync } = require('node:child_process');
+const { spawn, spawnSync, execFileSync } = require('node:child_process');
+const StorageManager = require('./storageManager.cjs');
+const { initUpdaterService, RELEASE_URL } = require('./updaterService.cjs');
 
 const API_URL = 'http://127.0.0.1:3001/api/status';
 const PIN_URL = 'http://127.0.0.1:3001/api/clips/pin';
@@ -13,7 +15,21 @@ let backendProc = null;
 let mainWindow = null;
 let tray = null;
 let isQuitting = false;
-let lastUpdateStatus = { state: 'idle', message: '' };
+let isQuittingCleanupDone = false;
+let updaterService = null;
+let lastUpdateStatus = {
+  state: 'idle',
+  currentVersion: app.getVersion(),
+  availableVersion: null,
+  releaseNotes: null,
+  percent: 0,
+  bytesPerSecond: 0,
+  transferred: 0,
+  total: 0,
+  error: null,
+  message: '',
+  releaseUrl: RELEASE_URL,
+};
 let startupLogPath = '';
 let stderrTail = '';
 
@@ -59,78 +75,72 @@ function isSilentUpdaterError(err) {
   );
 }
 
-function handleUpdateError(err) {
-  if (isSilentUpdaterError(err)) {
-    sendUpdateStatus({ state: 'up-to-date', message: `Up to date — v${app.getVersion()}` });
-    return;
+function performSyncQuitCleanup() {
+  if (isQuittingCleanupDone) return;
+  isQuitting = true;
+  if (updaterService) updaterService.dispose();
+  if (tray) {
+    tray.destroy();
+    tray = null;
   }
-  sendUpdateStatus({
-    state: 'error',
-    message: err instanceof Error ? err.message : String(err || 'Update check failed'),
-  });
+  globalShortcut.unregisterAll();
+  const pids = backendProc && backendProc.pid ? [backendProc.pid] : [];
+  killBackendTree();
+  StorageManager.cleanupOnQuit(app.getPath('userData'), pids);
+  isQuittingCleanupDone = true;
 }
 
 function setupAutoUpdater() {
-  autoUpdater.autoDownload = true;
-  autoUpdater.autoInstallOnAppQuit = true;
-  autoUpdater.allowPrerelease = true;
-
-  autoUpdater.on('checking-for-update', () => {
-    sendUpdateStatus({ state: 'checking', message: 'Checking GitHub Releases for updates...' });
+  updaterService = initUpdaterService({
+    autoUpdater,
+    appVersion: app.getVersion(),
+    isPackaged: app.isPackaged,
+    onStatus: (nextStatus) => sendUpdateStatus(nextStatus),
+    onBeforeQuitForUpdate: () => {
+      performSyncQuitCleanup();
+    },
   });
+  lastUpdateStatus = updaterService.getUpdateStatus();
 
-  autoUpdater.on('update-available', (info) => {
-    sendUpdateStatus({
-      state: 'available',
-      version: info.version,
-      message: `Update v${info.version} available. Downloading...`,
+  ipcMain.handle('desktop:getCaptureSources', async () => {
+    const sources = await desktopCapturer.getSources({
+      types: ['screen', 'window'],
+      thumbnailSize: { width: 320, height: 180 },
     });
-  });
-
-  autoUpdater.on('update-not-available', () => {
-    sendUpdateStatus({ state: 'up-to-date', message: `ComboCut v${app.getVersion()} is up to date.` });
-  });
-
-  autoUpdater.on('download-progress', (prog) => {
-    const pct = Math.round(prog.percent || 0);
-    sendUpdateStatus({
-      state: 'downloading',
-      percent: pct,
-      message: `Downloading update... ${pct}%`,
-    });
-  });
-
-  autoUpdater.on('update-downloaded', (info) => {
-    sendUpdateStatus({
-      state: 'downloaded',
-      version: info.version,
-      message: `Update v${info.version} ready to install.`,
-    });
-  });
-
-  autoUpdater.on('error', (err) => {
-    handleUpdateError(err);
+    return sources.map((s) => ({
+      id: s.id,
+      name: s.name,
+      displayId: s.display_id || '',
+      thumbnailDataUrl: s.thumbnail.toDataURL(),
+    }));
   });
 
   ipcMain.handle('updater:check', async () => {
-    if (!app.isPackaged) {
-      const devMsg = { state: 'up-to-date', message: 'Dev mode: auto-updater runs in packaged builds.' };
-      sendUpdateStatus(devMsg);
-      return devMsg;
-    }
-    try {
-      await autoUpdater.checkForUpdatesAndNotify();
-    } catch (err) {
-      handleUpdateError(err);
-    }
-    return lastUpdateStatus;
+    return updaterService.checkForUpdates();
+  });
+
+  ipcMain.handle('updater:download', async () => {
+    return updaterService.downloadUpdate();
   });
 
   ipcMain.handle('updater:install', () => {
-    isQuitting = true;
-    globalShortcut.unregisterAll();
-    killBackendTree();
-    autoUpdater.quitAndInstall(false, true);
+    updaterService.quitAndInstall();
+  });
+
+  ipcMain.handle('updater:status', () => {
+    return updaterService.getUpdateStatus();
+  });
+
+  ipcMain.handle('updater:setPrefs', (_event, prefs) => {
+    return updaterService.setUpdatePrefs(prefs || {});
+  });
+
+  ipcMain.handle('shell:openExternal', async (_event, targetUrl) => {
+    if (typeof targetUrl === 'string' && /^https?:\/\//i.test(targetUrl)) {
+      await shell.openExternal(targetUrl);
+      return true;
+    }
+    return false;
   });
 
   ipcMain.handle('dialog:selectDirectory', async (_event, defaultPath) => {
@@ -325,31 +335,17 @@ function triggerGlobalPin() {
 
 function killBackendTree() {
   if (backendProc && backendProc.pid) {
-    if (process.platform === 'win32') {
-      try {
-        execFileSync('cmd', ['/c', 'taskkill', '/F', '/T', '/PID', String(backendProc.pid)], {
-          stdio: 'ignore',
-          windowsHide: true,
-        });
-      } catch {
-        // ignore if already exited
-      }
-    } else {
-      try {
-        backendProc.kill('SIGTERM');
-      } catch {
-        // ignore
-      }
-    }
+    StorageManager.killProcessTreeSync(backendProc.pid);
     backendProc = null;
   }
 
   if (process.platform === 'win32') {
-    for (const img of ['mediamtx.exe', 'ffmpeg.exe', 'wasapi-capture.exe']) {
+    for (const img of ['mediamtx.exe', 'ffmpeg.exe', 'whisper-cli.exe', 'wasapi-capture.exe']) {
       try {
-        execFileSync('cmd', ['/c', 'taskkill', '/F', '/T', '/IM', img], {
+        spawnSync('taskkill', ['/F', '/T', '/IM', img], {
           stdio: 'ignore',
           windowsHide: true,
+          timeout: 5000,
         });
       } catch {
         // ignore if not running
@@ -399,8 +395,10 @@ function showMainWindow() {
 
 function createTray() {
   if (tray) return;
-  tray = new Tray(createTrayIcon());
-  tray.setToolTip('ComboCut Control Room (v0.2.0)');
+  const trayPath = path.join(__dirname, '..', 'build-resources', 'tray-icon.png');
+  const trayImg = fs.existsSync(trayPath) ? nativeImage.createFromPath(trayPath) : createTrayIcon();
+  tray = new Tray(trayImg.isEmpty() ? createTrayIcon() : trayImg);
+  tray.setToolTip(`ComboCut Control Room (v${app.getVersion()})`);
   const menu = Menu.buildFromTemplate([
     { label: 'Show ComboCut', click: () => showMainWindow() },
     {
@@ -425,18 +423,21 @@ function createTray() {
 }
 
 function createWindow() {
+  const winIconPath = path.join(__dirname, '..', 'build-resources', 'icon.ico');
   mainWindow = new BrowserWindow({
     width: 1480,
     height: 920,
     minWidth: 1180,
     minHeight: 740,
-    backgroundColor: '#09090b',
-    title: 'ComboCut Control Room (v0.2.0)',
+    icon: fs.existsSync(winIconPath) ? winIconPath : undefined,
+    backgroundColor: '#0B0D14',
+    title: `ComboCut Control Room (v${app.getVersion()})`,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
+      spellcheck: false,
     },
   });
 
@@ -452,6 +453,13 @@ function createWindow() {
 }
 
 app.whenReady().then(async () => {
+  // Crash-proof startup sweep BEFORE spawning backend/FFmpeg
+  try {
+    StorageManager.sweepOnStartup(app.getPath('userData'));
+  } catch (err) {
+    console.warn('[Storage] Startup sweep warning:', err);
+  }
+
   startBackend();
   try {
     await waitForBackend();
@@ -473,17 +481,39 @@ app.whenReady().then(async () => {
   setupAutoUpdater();
   createTray();
   createWindow();
+
+  // Sync persisted auto-update preferences from backend and schedule 8s startup check if enabled
+  try {
+    const res = await net.fetch('http://127.0.0.1:3001/api/settings');
+    if (res.ok) {
+      const settings = await res.json();
+      updaterService.setUpdatePrefs({
+        autoCheckUpdates: settings.autoCheckUpdates !== false,
+        autoDownloadUpdates: settings.autoDownloadUpdates !== false,
+      });
+    }
+  } catch {
+    // default prefs remain active
+  }
+  updaterService.scheduleStartupAndPeriodicChecks();
 });
 
-app.on('before-quit', () => {
-  if (isQuitting) return;
-  isQuitting = true;
-  if (tray) {
-    tray.destroy();
-    tray = null;
+app.on('before-quit', (event) => {
+  if (isQuittingCleanupDone) return;
+  event.preventDefault();
+
+  const safetyTimer = setTimeout(() => {
+    isQuittingCleanupDone = true;
+    app.exit(0);
+  }, 6000);
+
+  try {
+    performSyncQuitCleanup();
+  } finally {
+    clearTimeout(safetyTimer);
+    isQuittingCleanupDone = true;
+    app.quit();
   }
-  globalShortcut.unregisterAll();
-  killBackendTree();
 });
 
 app.on('window-all-closed', () => {

@@ -5,6 +5,9 @@ import { LeftRail } from './components/LeftRail';
 import { DualViewport } from './components/DualViewport';
 import { RightInspector } from './components/RightInspector';
 import { TimelineDock } from './components/TimelineDock';
+import { ClipEditorDrawer } from './components/ClipEditorDrawer';
+import { WatermarkStudioModal } from './components/WatermarkStudioModal';
+import { renderWatermarkBadgePngDataUrl } from './utils/watermarkRenderer';
 import {
   CleanFeedModal,
   FeedbackModal,
@@ -16,6 +19,7 @@ import {
 import { RestreamPanel } from './components/RestreamPanel';
 import {
   DEFAULT_OFF_AIR_FACECAM,
+  DEFAULT_WATERMARK_CONFIG,
   type AiDetectionMode,
   type AiHighlightItem,
   type AiSensitivity,
@@ -23,6 +27,7 @@ import {
   type AudioDeviceInfo,
   type ColorPreset,
   type ControlRoomState,
+  type DesktopCaptureSource,
   type DesktopUpdateStatus,
   type DshowDeviceList,
   type LayoutMode,
@@ -33,6 +38,7 @@ import {
   type SafeZonePlatform,
   type SubtitleCue,
   type SubtitleStyle,
+  type WatermarkConfig,
   type WhisperModelId,
 } from './types';
 
@@ -41,6 +47,13 @@ export function App() {
   const [targets, setTargets] = useState<RestreamTarget[]>([]);
   const [mode, setMode] = useState<'onair' | 'offair'>('onair');
   const [pinning, setPinning] = useState(false);
+  const [editingClip, setEditingClip] = useState<PinnedClip | null>(null);
+  const [releasingCamera, setReleasingCamera] = useState(false);
+  const [desktopSources, setDesktopSources] = useState<DesktopCaptureSource[]>([]);
+  const [selectedDesktopSourceId, setSelectedDesktopSourceId] = useState<string>('');
+  const [showWatermarkStudio, setShowWatermarkStudio] = useState(false);
+  const [watermarkConfig, setWatermarkConfig] = useState<WatermarkConfig>(DEFAULT_WATERMARK_CONFIG);
+  const watermarkCfgHydratedRef = useRef(false);
 
   // Loaded clip vs Live DVR
   const [loadedClip, setLoadedClip] = useState<PinnedClip | null>(null);
@@ -138,6 +151,10 @@ export function App() {
         watermarkHydratedRef.current = true;
         setWatermarkText(data.settings.brandWatermark);
       }
+      if (!watermarkCfgHydratedRef.current && data.settings?.watermarkConfig) {
+        watermarkCfgHydratedRef.current = true;
+        setWatermarkConfig(data.settings.watermarkConfig);
+      }
       if (!facecamHydratedRef.current && data.settings?.offAirFacecam) {
         facecamHydratedRef.current = true;
         setOffAirFacecam(data.settings.offAirFacecam);
@@ -170,6 +187,83 @@ export function App() {
     }, 400);
     return () => clearTimeout(timer);
   }, [watermarkText]);
+
+  // Debounced 400ms persistence of Watermark Studio config to studio.db
+  useEffect(() => {
+    if (!watermarkCfgHydratedRef.current) return;
+    const timer = setTimeout(() => {
+      void fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ watermarkConfig }),
+      });
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [watermarkConfig]);
+
+  const handleUploadWatermarkLogo = async (file: File) => {
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl) return;
+      const res = await fetch('/api/watermark/upload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ filename: file.name, dataUrl }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { watermarkConfig?: WatermarkConfig; logoFilename?: string };
+        if (data.watermarkConfig) {
+          setWatermarkConfig(data.watermarkConfig);
+        } else if (data.logoFilename) {
+          setWatermarkConfig((prev) => ({
+            ...prev,
+            activeLogoPath: data.logoFilename!,
+            logoFilename: data.logoFilename!,
+          }));
+        }
+        await fetchStatus();
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleRemoveWatermarkLogo = async () => {
+    const res = await fetch('/api/watermark/logo', { method: 'DELETE' });
+    if (res.ok) {
+      const data = (await res.json()) as { watermarkConfig?: WatermarkConfig };
+      if (data.watermarkConfig) setWatermarkConfig(data.watermarkConfig);
+      await fetchStatus();
+    }
+  };
+
+  const handleUploadWatermarkFont = async (file: File) => {
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl) return;
+      const res = await fetch('/api/watermark/font', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ filename: file.name, dataUrl }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { watermarkConfig?: WatermarkConfig };
+        if (data.watermarkConfig) setWatermarkConfig(data.watermarkConfig);
+        await fetchStatus();
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleRemoveWatermarkFont = async () => {
+    const res = await fetch('/api/watermark/font', { method: 'DELETE' });
+    if (res.ok) {
+      const data = (await res.json()) as { watermarkConfig?: WatermarkConfig };
+      if (data.watermarkConfig) setWatermarkConfig(data.watermarkConfig);
+      await fetchStatus();
+    }
+  };
 
   const fetchAudioDevices = useCallback(async () => {
     setRefreshingAudio(true);
@@ -221,8 +315,22 @@ export function App() {
   useEffect(() => {
     const api = window.combocutDesktop;
     if (!api) return;
+    if (typeof api.getUpdateStatus === 'function') {
+      void api.getUpdateStatus().then((st) => {
+        if (st && st.state !== 'idle') setUpdateStatus(st);
+      }).catch(() => {});
+    }
     return api.onUpdateStatus((status) => setUpdateStatus(status));
   }, []);
+
+  useEffect(() => {
+    const api = window.combocutDesktop;
+    if (!api || typeof api.setUpdatePrefs !== 'function' || !state?.settings) return;
+    void api.setUpdatePrefs({
+      autoCheckUpdates: state.settings.autoCheckUpdates ?? true,
+      autoDownloadUpdates: state.settings.autoDownloadUpdates ?? true,
+    });
+  }, [state?.settings?.autoCheckUpdates, state?.settings?.autoDownloadUpdates]);
 
   useEffect(() => {
     const jobs = state?.batchExportQueue ?? [];
@@ -248,14 +356,32 @@ export function App() {
     } else {
       setUpdateStatus({
         state: 'up-to-date',
-        message: 'Running in browser dev mode. Auto-updates are active in the Windows installer.',
+        currentVersion: '0.3.0',
+        message: 'Dev build — update checks active in installed releases',
+        releaseUrl: 'https://github.com/R4veZer0/ComboCut/releases',
       });
+    }
+  }
+
+  async function handleDownloadUpdate() {
+    if (window.combocutDesktop && typeof window.combocutDesktop.downloadUpdate === 'function') {
+      const res = await window.combocutDesktop.downloadUpdate();
+      setUpdateStatus(res);
     }
   }
 
   async function handleInstallUpdate() {
     if (window.combocutDesktop) {
       await window.combocutDesktop.installUpdate();
+    }
+  }
+
+  async function handleOpenReleases() {
+    const url = updateStatus?.releaseUrl || 'https://github.com/R4veZer0/ComboCut/releases';
+    if (window.combocutDesktop && typeof window.combocutDesktop.openExternal === 'function') {
+      await window.combocutDesktop.openExternal(url);
+    } else {
+      window.open(url, '_blank', 'noopener,noreferrer');
     }
   }
 
@@ -394,6 +520,20 @@ export function App() {
     if (res.ok) {
       const data = (await res.json()) as { clip?: PinnedClip | null };
       if (data.clip) {
+        const dur = Math.max(1, data.clip.durationSec || outSec);
+        const clampedIn = Math.max(0, Math.min(dur - 0.5, inSec));
+        const clampedOut = Math.max(clampedIn + 0.5, Math.min(dur, outSec));
+        if (clampedIn > 0 || clampedOut < dur) {
+          void fetch(`/api/clips/${data.clip.id}/edit`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              keptSegments: [{ id: 'seg-1', startSec: clampedIn, endSec: clampedOut }],
+              inSec: clampedIn,
+              outSec: clampedOut,
+            }),
+          });
+        }
         handleLoadClip(data.clip);
       }
     }
@@ -423,6 +563,25 @@ export function App() {
     setExporting(true);
     setExportError(null);
     try {
+      let watermarkCompositePng: string | undefined;
+      if (watermarkConfig.mode !== 'off') {
+        let logoImg: HTMLImageElement | null = null;
+        const logoFile = watermarkConfig.activeLogoPath || watermarkConfig.logoFilename;
+        if (logoFile && (watermarkConfig.mode === 'logo' || watermarkConfig.mode === 'logo_text')) {
+          logoImg = await new Promise<HTMLImageElement | null>((resolve) => {
+            const img = new Image();
+            img.onload = () => resolve(img);
+            img.onerror = () => resolve(null);
+            img.src = `/api/watermark/file/${logoFile}`;
+          });
+        }
+        const customFont = watermarkConfig.activeFontFile
+          ? `ComboCutCustomFont_${watermarkConfig.activeFontFile.replace(/[^a-z0-9]/gi, '')}`
+          : undefined;
+        watermarkCompositePng =
+          renderWatermarkBadgePngDataUrl(watermarkConfig, '9:16', logoImg, customFont) ?? undefined;
+      }
+
       const res = await fetch('/api/clips/export', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -440,6 +599,7 @@ export function App() {
           subtitleStyle: { ...subtitleStyle, colorHex: speakerColor },
           speakerColor,
           watermarkText,
+          watermarkCompositePng,
           colorPreset,
           speed,
           zoomScale,
@@ -508,10 +668,14 @@ export function App() {
   const handleToggleOffAir = async () => {
     if (state?.offAir.running) {
       await fetch('/api/offair/stop', { method: 'POST' });
+      setReleasingCamera(false);
     } else {
+      // Single-owner camera handoff: release getUserMedia webcam track and wait ~250ms for Windows UVC lock release
+      setReleasingCamera(true);
+      await new Promise((r) => setTimeout(r, 250));
       const isDshow = selectedCaptureSource.startsWith('dshow:');
       const dshowVideoDevice = isDshow ? selectedCaptureSource.slice('dshow:'.length) : '';
-      await fetch('/api/offair/start', {
+      const res = await fetch('/api/offair/start', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -520,6 +684,9 @@ export function App() {
           webcamDevice: selectedWebcam,
         }),
       });
+      if (!res.ok) {
+        setReleasingCamera(false);
+      }
     }
     await fetchStatus();
   };
@@ -568,12 +735,25 @@ export function App() {
     aiVisualFocus?: AiVisualFocus;
     aiSensitivity?: AiSensitivity;
     aiMaxClipSec?: number;
+    autoDeleteUnreviewedOnExit?: boolean;
+    autoExpireUnreviewed7d?: boolean;
+    autoCheckUpdates?: boolean;
+    autoDownloadUpdates?: boolean;
   }) => {
     await fetch('/api/settings', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(patch),
     });
+    if (
+      (patch.autoCheckUpdates !== undefined || patch.autoDownloadUpdates !== undefined) &&
+      window.combocutDesktop?.setUpdatePrefs
+    ) {
+      void window.combocutDesktop.setUpdatePrefs({
+        autoCheckUpdates: patch.autoCheckUpdates,
+        autoDownloadUpdates: patch.autoDownloadUpdates,
+      });
+    }
     await fetchStatus();
   };
 
@@ -682,6 +862,9 @@ export function App() {
         videoDevices={videoDevices}
         selectedCaptureSource={selectedCaptureSource}
         onCaptureSourceChange={setSelectedCaptureSource}
+        desktopSources={desktopSources}
+        selectedDesktopSourceId={selectedDesktopSourceId}
+        onDesktopSourceChange={setSelectedDesktopSourceId}
         selectedWebcam={selectedWebcam}
         onWebcamChange={setSelectedWebcam}
         offAirFacecam={offAirFacecam}
@@ -699,10 +882,13 @@ export function App() {
         onToggleOffAir={() => void handleToggleOffAir()}
         updateStatus={updateStatus}
         onCheckUpdates={() => void handleCheckUpdates()}
+        onDownloadUpdate={() => void handleDownloadUpdate()}
         onInstallUpdate={() => void handleInstallUpdate()}
+        onOpenReleases={() => void handleOpenReleases()}
+        onDismissUpdateBanner={() => setUpdateStatus(null)}
       />
 
-      <div className="flex flex-1 overflow-hidden">
+      <div className="flex min-h-0 flex-1 overflow-hidden">
         <LeftRail
           aiQueue={state?.aiQueue ?? []}
           aiDetectionMode={state?.settings.aiDetectionMode ?? 'audio_visual'}
@@ -725,6 +911,7 @@ export function App() {
             setPreviewingAiItem(null);
             handleLoadClip(clip);
           }}
+          onEditClip={(clip) => setEditingClip(clip)}
           onDeleteClip={(clip) => void handleDeleteClip(clip)}
           onBatchExport={(ids) => void handleBatchExport(ids)}
           onClearBatchCompleted={() => void handleClearBatchCompleted()}
@@ -751,7 +938,7 @@ export function App() {
           }}
         />
 
-        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <div className="flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden">
           {previewingAiItem && (
             <div className="flex items-center justify-between border-b border-cyan-500/30 bg-cyan-950/50 px-3 py-1.5 text-xs">
               <div className="flex items-center gap-2 text-cyan-200">
@@ -768,6 +955,22 @@ export function App() {
                 )}
               </div>
               <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setInSec((v) => Math.max(0, Number((v - 5).toFixed(1))))}
+                  className="rounded border border-zinc-700 bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-cyan-300 hover:bg-zinc-700"
+                  title="Nudge clip start -5s"
+                >
+                  In -5s
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOutSec((v) => Number((v + 5).toFixed(1)))}
+                  className="rounded border border-zinc-700 bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-cyan-300 hover:bg-zinc-700"
+                  title="Nudge clip end +5s"
+                >
+                  Out +5s
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -831,6 +1034,15 @@ export function App() {
             offAirFacecam={offAirFacecam}
             onOffAirFacecamChange={setOffAirFacecam}
             hasOffAirWebcam={Boolean(selectedWebcam)}
+            offAirRunning={Boolean(state?.offAir.running)}
+            releasingCamera={releasingCamera}
+            offAirMode={selectedCaptureSource.startsWith('dshow:') ? 'dshow' : 'ddagrab'}
+            dshowVideoDevice={selectedCaptureSource.startsWith('dshow:') ? selectedCaptureSource.slice('dshow:'.length) : ''}
+            selectedWebcam={selectedWebcam}
+            selectedDesktopSourceId={selectedDesktopSourceId}
+            onDesktopSourcesLoaded={setDesktopSources}
+            watermarkConfig={watermarkConfig}
+            onWatermarkConfigChange={setWatermarkConfig}
           />
         </div>
 
@@ -848,6 +1060,19 @@ export function App() {
           refreshingAudio={refreshingAudio}
           audioGains={audioGains}
           onAudioGainsChange={setAudioGains}
+          audioOffsets={{
+            t1: state?.settings.t1OffsetMs ?? 0,
+            t2: state?.settings.t2OffsetMs ?? 0,
+            t3: state?.settings.t3OffsetMs ?? 0,
+          }}
+          onAudioOffsetChange={(track, ms) => {
+            const key = track === 't1' ? 't1OffsetMs' : track === 't2' ? 't2OffsetMs' : 't3OffsetMs';
+            void fetch('/api/settings', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ [key]: ms }),
+            }).then(() => fetchStatus());
+          }}
           normalizeLufs={normalizeLufs}
           onNormalizeLufsChange={setNormalizeLufs}
           captionsEnabled={captionsEnabled}
@@ -869,6 +1094,10 @@ export function App() {
           onSpeakerColorChange={setSpeakerColor}
           watermarkText={watermarkText}
           onWatermarkTextChange={setWatermarkText}
+          watermarkConfig={watermarkConfig}
+          onWatermarkConfigChange={setWatermarkConfig}
+          onUploadWatermarkLogo={(file) => void handleUploadWatermarkLogo(file)}
+          onOpenWatermarkStudio={() => setShowWatermarkStudio(true)}
           exporting={exporting}
           lastExportUrl={lastExportUrl}
           exportError={exportError}
@@ -922,6 +1151,25 @@ export function App() {
         onClose={() => setShowFeedback(false)}
       />
 
+      <ClipEditorDrawer
+        clip={editingClip}
+        watermarkConfig={watermarkConfig}
+        onClose={() => setEditingClip(null)}
+      />
+
+      <WatermarkStudioModal
+        open={showWatermarkStudio}
+        config={watermarkConfig}
+        safeZoneGuides={safeZone !== 'none'}
+        onSafeZoneGuidesChange={(v) => setSafeZone(v ? 'universal' : 'none')}
+        onChange={setWatermarkConfig}
+        onUploadLogo={handleUploadWatermarkLogo}
+        onRemoveLogo={handleRemoveWatermarkLogo}
+        onUploadFont={handleUploadWatermarkFont}
+        onRemoveFont={handleRemoveWatermarkFont}
+        onClose={() => setShowWatermarkStudio(false)}
+      />
+
       {exportToast && (
         <div className="fixed bottom-4 right-4 z-50 w-80 rounded-xl border border-emerald-500/40 bg-zinc-900/95 p-3 text-xs shadow-2xl backdrop-blur">
           <div className="flex items-start justify-between gap-2">
@@ -973,6 +1221,11 @@ export function App() {
         onChangePinnedLocation={(moveExisting) => void handleChangePinnedLocation(moveExisting)}
         onUpdateRetention={(patch) => void handleUpdateRetention(patch)}
         onPurgeBuffer={() => handlePurgeBuffer()}
+        updateStatus={updateStatus}
+        onCheckUpdates={() => void handleCheckUpdates()}
+        onDownloadUpdate={() => void handleDownloadUpdate()}
+        onInstallUpdate={() => void handleInstallUpdate()}
+        onOpenReleases={() => void handleOpenReleases()}
       />
 
       {showRestream && (

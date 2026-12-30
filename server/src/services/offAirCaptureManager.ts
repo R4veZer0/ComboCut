@@ -1,18 +1,27 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { execFile, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { BINS, ensureRuntimeDirs, resolveBufferDir } from '../config/paths.js';
 import { getSettings, type OffAirMode } from '../db/database.js';
 import { getCachedGpuEncoder } from './gpuDetector.js';
 import { AUDIO_PIPE_PATHS, type WasapiAudioManager } from './wasapiAudioManager.js';
 import { forceKillProcessTree, gracefulStopFfmpeg, setBelowNormalPriority } from '../utils/process.js';
+import { clearActiveBufferAndTemp } from './storageManager.js';
 
 export type OffAirState = 'idle' | 'starting' | 'running' | 'stopping';
 
 export interface DshowDeviceList {
   video: string[];
   audio: string[];
+}
+
+interface DshowVideoOption {
+  kind: 'vcodec' | 'pixel_format';
+  format: string;
+  width: number;
+  height: number;
+  maxFps: number;
 }
 
 export interface OffAirStatus {
@@ -43,6 +52,7 @@ export class OffAirCaptureManager extends EventEmitter {
   private lastAutoReleaseReason: string | null = null;
   private lastAutoReleaseAt: string | null = null;
   private lastError: string | undefined;
+  private readonly dshowOptionsCache = new Map<string, DshowVideoOption[]>();
 
   constructor(private readonly wasapiAudio: WasapiAudioManager) {
     super();
@@ -79,12 +89,108 @@ export class OffAirCaptureManager extends EventEmitter {
     });
   }
 
-  start(overrides?: {
-    mode?: OffAirMode;
-    dshowVideoDevice?: string;
-    dshowAudioDevice?: string;
-    webcamDevice?: string;
-  }): OffAirStatus {
+  probeDshowOptions(deviceName: string): Promise<DshowVideoOption[]> {
+    const cached = this.dshowOptionsCache.get(deviceName);
+    if (cached) return Promise.resolve(cached);
+
+    return new Promise((resolve) => {
+      if (!fs.existsSync(BINS.ffmpeg) || !deviceName) {
+        resolve([]);
+        return;
+      }
+      execFile(
+        BINS.ffmpeg,
+        ['-hide_banner', '-list_options', 'true', '-f', 'dshow', '-i', `video=${deviceName}`],
+        { windowsHide: true, timeout: 6000 },
+        (_err, _stdout, stderr) => {
+          const opts: DshowVideoOption[] = [];
+          const lines = (stderr || '').split(/\r?\n/);
+          for (const line of lines) {
+            const codecM = line.match(/(vcodec|pixel_format)=([^\s]+).*?max\s+s=(\d+)x(\d+)\s+fps=([\d.]+)/i);
+            if (!codecM) continue;
+            opts.push({
+              kind: codecM[1].toLowerCase() === 'vcodec' ? 'vcodec' : 'pixel_format',
+              format: codecM[2].toLowerCase(),
+              width: Number.parseInt(codecM[3], 10),
+              height: Number.parseInt(codecM[4], 10),
+              maxFps: Math.floor(Number.parseFloat(codecM[5])),
+            });
+          }
+          this.dshowOptionsCache.set(deviceName, opts);
+          resolve(opts);
+        },
+      );
+    });
+  }
+
+  private async pickBestDshowInputArgs(
+    deviceName: string,
+    preferMjpeg: boolean,
+    tier: 0 | 1 | 2 = 0,
+  ): Promise<string[]> {
+    if (tier >= 2) {
+      // Tier 2: fallback to the device's default native pin
+      return [];
+    }
+    const opts = await this.probeDshowOptions(deviceName);
+    if (opts.length === 0) {
+      return [];
+    }
+
+    if (tier === 1) {
+      // Tier 1: fallback to the device's first reported supported format
+      const first = opts[0];
+      const fps = Math.min(preferMjpeg ? 30 : 60, Math.max(15, first.maxFps || 30));
+      return [
+        first.kind === 'vcodec' ? '-vcodec' : '-pixel_format',
+        first.format,
+        '-video_size',
+        `${first.width}x${first.height}`,
+        '-framerate',
+        String(fps),
+      ];
+    }
+
+    const scoreOpt = (o: DshowVideoOption): number => {
+      let s = 0;
+      if (preferMjpeg) {
+        if (o.format === 'mjpeg') s += 100;
+        else if (o.format === 'nv12' || o.format === 'yuyv422') s += 40;
+      } else {
+        if (o.format === 'nv12' || o.format === 'yuyv422') s += 100;
+        else if (o.format === 'mjpeg') s += 60;
+      }
+      if (o.width === 1280 && o.height === 720) s += 30;
+      else if (o.width === 1920 && o.height === 1080) s += preferMjpeg ? 20 : 35;
+      if (o.maxFps >= 30) s += 20;
+      return s;
+    };
+
+    const best = [...opts].sort((a, b) => scoreOpt(b) - scoreOpt(a))[0];
+    if (!best) return [];
+
+    const fps = Math.min(preferMjpeg ? 30 : 60, Math.max(15, best.maxFps || 30));
+    const args: string[] = [];
+    if (best.kind === 'vcodec') {
+      args.push('-vcodec', best.format);
+    } else {
+      args.push('-pixel_format', best.format);
+    }
+    args.push('-video_size', `${best.width}x${best.height}`, '-framerate', String(fps));
+    return args;
+  }
+
+  async start(
+    overrides?: {
+      mode?: OffAirMode;
+      dshowVideoDevice?: string;
+      dshowAudioDevice?: string;
+      webcamDevice?: string;
+    },
+    opts?: { useGdigrabFallback?: boolean; dshowTier?: 0 | 1 | 2; skipHwDownload?: boolean },
+  ): Promise<OffAirStatus> {
+    const useGdigrabFallback = opts?.useGdigrabFallback ?? false;
+    const dshowTier = opts?.dshowTier ?? 0;
     if (this.state !== 'idle' || this.child) {
       return this.getStatus();
     }
@@ -122,7 +228,7 @@ export class OffAirCaptureManager extends EventEmitter {
     const bufferDir = resolveBufferDir(ramDiskActive ? settings.ramDiskPath : null);
     ensureRuntimeDirs(bufferDir);
 
-    const hlsListSize = Math.max(15, settings.bufferMinutes * 30);
+    const hlsListSize = Math.min(180, Math.max(15, settings.bufferMinutes * 30));
     const playlistPath = path.join(bufferDir, 'live.m3u8');
     const segmentPattern = path.join(bufferDir, 'seg_%06d.ts');
 
@@ -131,31 +237,26 @@ export class OffAirCaptureManager extends EventEmitter {
 
     const args: string[] = ['-hide_banner', '-loglevel', 'warning', '-fflags', 'nobuffer', '-flags', 'low_delay'];
 
-    // Input 0: Video (ddagrab or dshow)
+    // Input 0: Video (ddagrab with gdigrab fallback, or dshow capture card)
+    const effectiveDdagrab = mode === 'ddagrab' && !useGdigrabFallback;
     if (mode === 'ddagrab') {
-      args.push('-f', 'lavfi', '-i', 'ddagrab=framerate=30:draw_mouse=1');
+      if (effectiveDdagrab) {
+        args.push('-f', 'lavfi', '-i', 'ddagrab=framerate=30:draw_mouse=1');
+      } else {
+        args.push('-f', 'gdigrab', '-framerate', '30', '-draw_mouse', '1', '-i', 'desktop');
+      }
     } else {
-      args.push('-f', 'dshow', '-rtbufsize', '256M');
+      const cardArgs = await this.pickBestDshowInputArgs(dshowVideo, false, dshowTier);
+      args.push('-f', 'dshow', '-rtbufsize', '256M', ...cardArgs);
       const dshowInput = dshowAudio ? `video=${dshowVideo}:audio=${dshowAudio}` : `video=${dshowVideo}`;
       args.push('-i', dshowInput);
     }
 
-    // Optional webcam input (supported alongside both ddagrab and dshow capture cards)
-    // Pre-specify resolution & framerate before -i to avoid slow DirectShow probing (<2s startup)
+    // Optional USB webcam input: probe supported DirectShow formats (-vcodec mjpeg 1280x720@30 preferred)
     const hasWebcam = webcam.length > 0 && webcam !== dshowVideo;
     if (hasWebcam) {
-      args.push(
-        '-f',
-        'dshow',
-        '-rtbufsize',
-        '100M',
-        '-video_size',
-        '1280x720',
-        '-framerate',
-        '30',
-        '-i',
-        `video=${webcam}`,
-      );
+      const camArgs = await this.pickBestDshowInputArgs(webcam, true, dshowTier);
+      args.push('-f', 'dshow', '-rtbufsize', '100M', ...camArgs, '-i', `video=${webcam}`);
     }
 
     // Audio inputs: 3 discrete WASAPI named pipes (48kHz stereo s16le)
@@ -204,7 +305,7 @@ export class OffAirCaptureManager extends EventEmitter {
         camFilters.push('drawbox=x=0:y=0:w=iw:h=ih:color=white@0.75:t=4');
       }
       const mainChain =
-        mode === 'ddagrab'
+        effectiveDdagrab
           ? '[0:v]hwdownload,format=bgra,fps=30,setpts=PTS-STARTPTS[main_v]'
           : '[0:v]fps=30,setpts=PTS-STARTPTS[main_v]';
       const overlayX = `max(0,min(W-w,W*${fc.x.toFixed(3)}))`;
@@ -214,19 +315,23 @@ export class OffAirCaptureManager extends EventEmitter {
         `${mainChain};[1:v]${camFilters.join(',')}[cam];[main_v][cam]overlay=${overlayX}:${overlayY},format=yuv420p[vout]`,
         '-map', '[vout]',
       );
-    } else if (mode === 'ddagrab') {
+    } else if (effectiveDdagrab) {
       args.push('-vf', 'hwdownload,format=bgra,fps=30,setpts=PTS-STARTPTS,format=yuv420p', '-map', '0:v');
     } else {
       args.push('-vf', 'fps=30,setpts=PTS-STARTPTS,format=yuv420p', '-map', '0:v');
     }
 
-    // Map discrete audio tracks into MPEG-TS HLS
+    // Map discrete audio tracks into MPEG-TS HLS (applying per-track ms sync offsets when configured)
     if (useWasapiPipes) {
-      args.push(
-        '-map', `${audioInputStartIdx}:a`,
-        '-map', `${audioInputStartIdx + 1}:a`,
-        '-map', `${audioInputStartIdx + 2}:a`,
-      );
+      const offsets = [settings.t1OffsetMs, settings.t2OffsetMs, settings.t3OffsetMs];
+      for (let t = 0; t < 3; t++) {
+        const idx = audioInputStartIdx + t;
+        const ms = Math.round(offsets[t] || 0);
+        if (ms > 0) {
+          args.push('-filter:a:' + t, `adelay=${ms}|${ms}`);
+        }
+        args.push('-map', `${idx}:a`);
+      }
     } else {
       args.push('-map', `${audioInputStartIdx}:a`);
     }
@@ -254,7 +359,7 @@ export class OffAirCaptureManager extends EventEmitter {
       '-hls_time', '2',
       '-hls_list_size', String(hlsListSize),
       '-hls_delete_threshold', '4',
-      '-hls_flags', 'delete_segments+independent_segments+temp_file',
+      '-hls_flags', 'delete_segments+omit_endlist+independent_segments+temp_file',
       '-hls_segment_filename', segmentPattern,
       playlistPath,
     );
@@ -265,6 +370,7 @@ export class OffAirCaptureManager extends EventEmitter {
     this.activeWebcam = webcam;
     this.lastError = undefined;
 
+    const startedAt = Date.now();
     const proc = spawn(BINS.ffmpeg, args, {
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
@@ -294,13 +400,27 @@ export class OffAirCaptureManager extends EventEmitter {
     });
 
     proc.on('exit', (code) => {
+      const wasStopping = this.state === 'stopping';
       if (this.child === proc) {
         this.child = null;
       }
-      if (this.state !== 'stopping') {
+      if (!wasStopping) {
         this.state = 'idle';
       }
       console.log(`[OffAir:${mode}] Stopped (code=${code})`);
+      if (!wasStopping && code !== 0 && Date.now() - startedAt < 5000) {
+        if ((hasWebcam || mode === 'dshow') && dshowTier < 2) {
+          const nextTier = (dshowTier + 1) as 1 | 2;
+          console.warn(`[OffAir] DirectShow tier ${dshowTier} failed (${this.lastError ?? code}); retrying tier ${nextTier}...`);
+          void this.start(overrides, { useGdigrabFallback, dshowTier: nextTier });
+          return;
+        }
+        if (effectiveDdagrab) {
+          console.warn('[OffAir] ddagrab exited early; retrying with gdigrab fallback...');
+          void this.start(overrides, { useGdigrabFallback: true, dshowTier });
+          return;
+        }
+      }
       this.emit('status', this.getStatus());
     });
 
@@ -331,13 +451,24 @@ export class OffAirCaptureManager extends EventEmitter {
 
       try {
         if (proc) {
-          if (pid) {
+          if (pid && process.platform === 'win32') {
+            try {
+              spawnSync('taskkill', ['/F', '/T', '/PID', String(pid)], {
+                windowsHide: true,
+                timeout: 5000,
+                stdio: 'ignore',
+              });
+            } catch {
+              await forceKillProcessTree(pid);
+            }
+          } else if (pid) {
             await forceKillProcessTree(pid);
           } else {
             await gracefulStopFfmpeg(proc, 400);
           }
         }
         await this.wasapiAudio.stop();
+        clearActiveBufferAndTemp();
       } finally {
         this.state = 'idle';
         this.stopPromise = null;

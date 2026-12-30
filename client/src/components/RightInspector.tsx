@@ -1,9 +1,12 @@
-import { Download, Mic, MessageSquare, RefreshCw, Save, Sparkles, Stamp, Subtitles, Volume2 } from 'lucide-react';
+import { Download, Mic, MessageSquare, RefreshCw, Save, Sparkles, Stamp, Subtitles, Trash2, Upload, Volume2 } from 'lucide-react';
 import type {
   AudioDeviceInfo,
   SubtitleCue,
   SubtitleStyle,
   WasapiAudioStatus,
+  WatermarkBackdrop,
+  WatermarkConfig,
+  WatermarkFont,
   WhisperDownloadState,
   WhisperModelId,
   WhisperModelInfo,
@@ -19,6 +22,8 @@ interface RightInspectorProps {
   refreshingAudio?: boolean;
   audioGains: { t1: number; t2: number; t3: number };
   onAudioGainsChange: (next: { t1: number; t2: number; t3: number }) => void;
+  audioOffsets?: { t1: number; t2: number; t3: number };
+  onAudioOffsetChange?: (track: 't1' | 't2' | 't3', ms: number) => void;
   normalizeLufs: boolean;
   onNormalizeLufsChange: (val: boolean) => void;
   captionsEnabled: boolean;
@@ -40,6 +45,10 @@ interface RightInspectorProps {
   onSpeakerColorChange: (val: string) => void;
   watermarkText: string;
   onWatermarkTextChange: (val: string) => void;
+  watermarkConfig?: WatermarkConfig;
+  onWatermarkConfigChange?: (next: WatermarkConfig) => void;
+  onUploadWatermarkLogo?: (file: File) => void;
+  onOpenWatermarkStudio?: () => void;
   exporting: boolean;
   lastExportUrl: string | null;
   exportError: string | null;
@@ -56,6 +65,8 @@ export function RightInspector({
   refreshingAudio,
   audioGains,
   onAudioGainsChange,
+  audioOffsets,
+  onAudioOffsetChange,
   normalizeLufs,
   onNormalizeLufsChange,
   captionsEnabled,
@@ -77,6 +88,10 @@ export function RightInspector({
   onSpeakerColorChange,
   watermarkText,
   onWatermarkTextChange,
+  watermarkConfig,
+  onWatermarkConfigChange,
+  onUploadWatermarkLogo,
+  onOpenWatermarkStudio,
   exporting,
   lastExportUrl,
   exportError,
@@ -135,6 +150,8 @@ export function RightInspector({
             icon={<Volume2 className="h-3 w-3 text-cyan-400" />}
             value={audioGains.t1}
             rms={meters.t1}
+            offsetMs={audioOffsets?.t1 ?? 0}
+            onOffsetChange={(ms) => onAudioOffsetChange?.('t1', ms)}
             devices={audioDevices}
             selectedDeviceId={selectedAudioDevices.t1}
             disabled={isOnAir}
@@ -146,6 +163,8 @@ export function RightInspector({
             icon={<MessageSquare className="h-3 w-3 text-indigo-400" />}
             value={audioGains.t2}
             rms={meters.t2}
+            offsetMs={audioOffsets?.t2 ?? 0}
+            onOffsetChange={(ms) => onAudioOffsetChange?.('t2', ms)}
             devices={audioDevices.filter((d) => d.flow === 'render')}
             selectedDeviceId={selectedAudioDevices.t2}
             disabled={isOnAir}
@@ -157,6 +176,8 @@ export function RightInspector({
             icon={<Mic className="h-3 w-3 text-amber-400" />}
             value={audioGains.t3}
             rms={meters.t3}
+            offsetMs={audioOffsets?.t3 ?? 0}
+            onOffsetChange={(ms) => onAudioOffsetChange?.('t3', ms)}
             devices={audioDevices.filter((d) => d.flow === 'capture')}
             selectedDeviceId={selectedAudioDevices.t3}
             disabled={isOnAir}
@@ -340,19 +361,115 @@ export function RightInspector({
           </div>
         </section>
 
-        {/* Brand Watermark */}
+        {/* Custom Watermark Studio */}
         <section className="space-y-2 border-t border-zinc-800 pt-3">
-          <h2 className="flex items-center gap-1.5 font-semibold text-zinc-200">
-            <Stamp className="h-3.5 w-3.5 text-rose-400" />
-            Brand Watermark
-          </h2>
+          <div className="flex items-center justify-between">
+            <h2 className="flex items-center gap-1.5 font-semibold text-zinc-200">
+              <Stamp className="h-3.5 w-3.5 text-[#C026D3]" />
+              Watermark Studio
+            </h2>
+            {onOpenWatermarkStudio && (
+              <button
+                type="button"
+                onClick={onOpenWatermarkStudio}
+                className="rounded border border-[#00E5FF]/40 bg-[#00E5FF]/15 px-2 py-0.5 text-[10px] font-semibold text-[#00E5FF] hover:bg-[#00E5FF]/25"
+              >
+                Open Studio
+              </button>
+            )}
+          </div>
           <input
             type="text"
-            value={watermarkText}
-            onChange={(e) => onWatermarkTextChange(e.target.value)}
+            value={watermarkConfig?.text ?? watermarkText}
+            onChange={(e) => {
+              onWatermarkTextChange(e.target.value);
+              if (watermarkConfig && onWatermarkConfigChange) {
+                onWatermarkConfigChange({ ...watermarkConfig, text: e.target.value });
+              }
+            }}
             placeholder="@YourHandle"
             className="w-full rounded border border-zinc-800 bg-zinc-950 px-2 py-1 text-xs text-zinc-200"
           />
+          {watermarkConfig && onWatermarkConfigChange && (
+            <div className="space-y-1.5 text-[10px] text-zinc-400">
+              <div className="flex items-center gap-1.5">
+                <label className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1 rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-[10px] text-zinc-200 hover:bg-zinc-700">
+                  <Upload className="h-3 w-3 text-[#00E5FF]" />
+                  {watermarkConfig.logoFilename ? 'Replace Logo' : 'Upload PNG/WebP'}
+                  <input
+                    type="file"
+                    accept="image/png,image/webp"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f && onUploadWatermarkLogo) onUploadWatermarkLogo(f);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+                {watermarkConfig.logoFilename && (
+                  <button
+                    type="button"
+                    onClick={() => onWatermarkConfigChange({ ...watermarkConfig, logoFilename: '' })}
+                    className="rounded border border-zinc-700 bg-zinc-800 p-1 text-rose-400 hover:bg-zinc-700"
+                    title="Remove logo"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <select
+                  value={watermarkConfig.fontFamily}
+                  onChange={(e) =>
+                    onWatermarkConfigChange({ ...watermarkConfig, fontFamily: e.target.value as WatermarkFont })
+                  }
+                  className="rounded border border-zinc-800 bg-zinc-950 px-1.5 py-1 text-[10px] text-zinc-200"
+                >
+                  <option value="Inter">Inter</option>
+                  <option value="Impact">Impact</option>
+                  <option value="Montserrat">Montserrat</option>
+                  <option value="Consolas">Consolas</option>
+                  <option value="Arial Black">Arial Black</option>
+                </select>
+                <select
+                  value={watermarkConfig.backdrop}
+                  onChange={(e) =>
+                    onWatermarkConfigChange({ ...watermarkConfig, backdrop: e.target.value as WatermarkBackdrop })
+                  }
+                  className="rounded border border-zinc-800 bg-zinc-950 px-1.5 py-1 text-[10px] text-zinc-200"
+                >
+                  <option value="shadow">Drop Shadow</option>
+                  <option value="pill">Pill Backdrop</option>
+                  <option value="none">No Backdrop</option>
+                </select>
+              </div>
+              <label className="flex items-center justify-between gap-2">
+                <span>Scale ({watermarkConfig.scale.toFixed(1)}x)</span>
+                <input
+                  type="range"
+                  min={0.5}
+                  max={2.0}
+                  step={0.1}
+                  value={watermarkConfig.scale}
+                  onChange={(e) => onWatermarkConfigChange({ ...watermarkConfig, scale: Number(e.target.value) })}
+                  className="w-24 accent-[#00E5FF]"
+                />
+              </label>
+              <label className="flex items-center justify-between gap-2">
+                <span>Opacity ({Math.round(watermarkConfig.opacity * 100)}%)</span>
+                <input
+                  type="range"
+                  min={0.2}
+                  max={1.0}
+                  step={0.05}
+                  value={watermarkConfig.opacity}
+                  onChange={(e) => onWatermarkConfigChange({ ...watermarkConfig, opacity: Number(e.target.value) })}
+                  className="w-24 accent-[#A855F7]"
+                />
+              </label>
+            </div>
+          )}
         </section>
       </div>
 
@@ -362,7 +479,7 @@ export function RightInspector({
           type="button"
           onClick={onExportClip}
           disabled={exporting}
-          className="flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
+          className="cc-btn-primary flex w-full items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs disabled:opacity-50"
         >
           <Download className="h-3.5 w-3.5" />
           {exporting ? 'Rendering GPU MP4...' : 'Export 9:16 MP4'}
@@ -394,6 +511,8 @@ function TrackFader({
   icon,
   value,
   rms,
+  offsetMs = 0,
+  onOffsetChange,
   devices,
   selectedDeviceId,
   disabled,
@@ -404,6 +523,8 @@ function TrackFader({
   icon: React.ReactNode;
   value: number;
   rms: number;
+  offsetMs?: number;
+  onOffsetChange?: (ms: number) => void;
   devices: AudioDeviceInfo[];
   selectedDeviceId: string;
   disabled?: boolean;
@@ -446,6 +567,21 @@ function TrackFader({
       <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-zinc-800">
         <div className="h-full bg-emerald-500 transition-all" style={{ width: `${meterPct}%` }} />
       </div>
+      {onOffsetChange && (
+        <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-zinc-400">
+          <span>Sync Offset (ms)</span>
+          <input
+            type="number"
+            min={-500}
+            max={500}
+            step={10}
+            disabled={disabled}
+            value={offsetMs}
+            onChange={(e) => onOffsetChange(Math.max(-500, Math.min(500, Number(e.target.value) || 0)))}
+            className="w-16 rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 text-right font-mono text-[10px] text-zinc-200 disabled:opacity-50"
+          />
+        </div>
+      )}
     </div>
   );
 }

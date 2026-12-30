@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { getDriveFreeBytes, resolveBufferDir } from '../config/paths.js';
 import { getSettings } from '../db/database.js';
+import { cleanupOrphanedStaging } from './storageManager.js';
 
 const LOW_DISK_GUARD_BYTES = 5 * 1024 * 1024 * 1024; // 5 GB
 const MIN_KEEP_SEGMENTS = 3;
@@ -72,7 +73,8 @@ export class DvrRetentionService {
     this.timer = setInterval(() => {
       this.cleanupScratchFiles();
       this.enforce();
-    }, 30_000);
+      cleanupOrphanedStaging();
+    }, 60_000);
   }
 
   stop(): void {

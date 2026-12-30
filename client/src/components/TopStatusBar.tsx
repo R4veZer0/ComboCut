@@ -16,7 +16,7 @@ import {
   Square,
   Tv,
 } from 'lucide-react';
-import type { ControlRoomState, DesktopUpdateStatus, DshowDeviceList, OffAirFacecamConfig } from '../types';
+import type { ControlRoomState, DesktopCaptureSource, DesktopUpdateStatus, DshowDeviceList, OffAirFacecamConfig } from '../types';
 
 interface TopStatusBarProps {
   state: ControlRoomState | null;
@@ -36,6 +36,9 @@ interface TopStatusBarProps {
   videoDevices: DshowDeviceList;
   selectedCaptureSource: string;
   onCaptureSourceChange: (source: string) => void;
+  desktopSources?: DesktopCaptureSource[];
+  selectedDesktopSourceId?: string;
+  onDesktopSourceChange?: (id: string) => void;
   selectedWebcam: string;
   onWebcamChange: (device: string) => void;
   offAirFacecam?: OffAirFacecamConfig;
@@ -45,7 +48,10 @@ interface TopStatusBarProps {
   onToggleOffAir: () => void;
   updateStatus: DesktopUpdateStatus | null;
   onCheckUpdates: () => void;
+  onDownloadUpdate?: () => void;
   onInstallUpdate: () => void;
+  onOpenReleases?: () => void;
+  onDismissUpdateBanner?: () => void;
 }
 
 function formatBytes(bytes: number): string {
@@ -72,6 +78,9 @@ export function TopStatusBar({
   videoDevices,
   selectedCaptureSource,
   onCaptureSourceChange,
+  desktopSources = [],
+  selectedDesktopSourceId,
+  onDesktopSourceChange,
   selectedWebcam,
   onWebcamChange,
   offAirFacecam,
@@ -81,7 +90,10 @@ export function TopStatusBar({
   onToggleOffAir,
   updateStatus,
   onCheckUpdates,
+  onDownloadUpdate,
   onInstallUpdate,
+  onOpenReleases,
+  onDismissUpdateBanner,
 }: TopStatusBarProps) {
   const programReady = state?.ingest.paths.find((p) => p.name === 'live/program')?.ready ?? false;
   const gpuEncoder = state?.gpu?.selected ?? 'detecting...';
@@ -89,24 +101,31 @@ export function TopStatusBar({
   const demoRunning = state?.demo?.running ?? false;
 
   return (
-    <header className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 bg-zinc-900/95 px-4 py-2">
+    <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-bezel)] bg-[var(--bg-panel)] px-4 py-2 shadow-[inset_0_-1px_0_rgba(0,229,255,0.08)]">
       {/* Brand + Mode Switcher */}
       <div className="flex items-center gap-3">
         <div className="flex items-center gap-2">
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-600 text-xs font-black text-white">
-            CC
+          <img
+            src="/logo.png"
+            alt="ComboCut"
+            className="h-7 w-7 rounded-lg border border-[var(--border-bezel)] object-cover shadow-[0_0_10px_rgba(0,229,255,0.22)]"
+          />
+          <div className="flex items-baseline gap-1.5">
+            <span className="bg-gradient-to-r from-[#00E5FF] via-[#A855F7] to-[#C026D3] bg-clip-text text-sm font-extrabold tracking-tight text-transparent">
+              ComboCut
+            </span>
+            <span className="font-mono text-[10px] font-semibold text-zinc-400">v0.3.0</span>
           </div>
-          <span className="text-sm font-bold tracking-tight text-zinc-100">ComboCut</span>
         </div>
 
-        <div className="flex items-center rounded-lg border border-zinc-700 bg-zinc-950 p-0.5 text-xs">
+        <div className="flex items-center rounded-lg border border-[var(--border-bezel)] bg-[var(--bg-base)] p-0.5 text-xs">
           <button
             type="button"
             onClick={() => onModeChange('onair')}
-            title="On-Air OBS / RTMP Mode (Recommended for v0.2.0)"
+            title="On-Air OBS / RTMP Mode"
             className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition ${
               mode === 'onair'
-                ? 'bg-emerald-600 text-white'
+                ? 'bg-gradient-to-r from-emerald-500 to-cyan-500 text-slate-950 font-semibold shadow-sm'
                 : 'text-zinc-400 hover:text-zinc-200'
             }`}
           >
@@ -116,18 +135,15 @@ export function TopStatusBar({
           <button
             type="button"
             onClick={() => onModeChange('offair')}
-            title="Off-Air Capture (v0.3.0 Preview — On-Air OBS mode is recommended for v0.2.0)"
+            title="Off-Air Capture (Zero-OBS Live Canvas + Hardware Recording)"
             className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition ${
               mode === 'offair'
-                ? 'bg-amber-600 text-white'
+                ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 font-semibold shadow-sm'
                 : 'text-zinc-400 hover:text-zinc-200'
             }`}
           >
             <Tv className="h-3.5 w-3.5" />
             Off-Air
-            <span className="rounded bg-zinc-800/80 px-1 py-0.2 text-[9px] font-normal text-amber-300/90">
-              v0.3.0 Preview
-            </span>
           </button>
         </div>
 
@@ -292,20 +308,25 @@ export function TopStatusBar({
           <button
             type="button"
             onClick={onInstallUpdate}
-            className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+            className="inline-flex items-center gap-1 rounded-md bg-gradient-to-r from-[#00E5FF] to-[#A855F7] px-2.5 py-1.5 text-xs font-semibold text-slate-950 shadow-[0_0_14px_rgba(0,229,255,0.35)] hover:brightness-110"
           >
             <RefreshCw className="h-3.5 w-3.5" />
-            Restart to Install
+            Restart & Install{updateStatus.availableVersion ? ` v${updateStatus.availableVersion}` : ''}
           </button>
+        ) : updateStatus?.state === 'downloading' ? (
+          <span className="inline-flex items-center gap-1.5 rounded-md border border-[#00E5FF]/40 bg-[#1B2030] px-2.5 py-1.5 text-xs font-medium text-[#00E5FF]">
+            <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+            Downloading {updateStatus.percent ?? 0}%
+          </span>
         ) : (
           <button
             type="button"
             onClick={onCheckUpdates}
-            className="inline-flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-xs text-zinc-200 hover:bg-zinc-700"
-            title="Check for Updates"
+            className="inline-flex items-center gap-1 rounded-md border border-[var(--border-bezel)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-xs text-zinc-200 hover:border-[#00E5FF]/50 hover:text-white"
+            title="Check GitHub Releases (including Pre-Releases) for Updates"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${updateStatus?.state === 'checking' ? 'animate-spin' : ''}`} />
-            Check for Updates
+            <RefreshCw className={`h-3.5 w-3.5 ${updateStatus?.state === 'checking' ? 'animate-spin text-[#00E5FF]' : ''}`} />
+            {updateStatus?.state === 'checking' ? 'Checking...' : 'Check for Updates'}
           </button>
         )}
       </div>
@@ -329,6 +350,21 @@ export function TopStatusBar({
                 </option>
               ))}
             </select>
+
+            {selectedCaptureSource === 'ddagrab' && desktopSources.length > 0 && onDesktopSourceChange && (
+              <select
+                value={selectedDesktopSourceId ?? desktopSources[0]?.id ?? ''}
+                onChange={(e) => onDesktopSourceChange(e.target.value)}
+                className="max-w-44 rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-cyan-200"
+                title="Preview Monitor or Window"
+              >
+                {desktopSources.map((src) => (
+                  <option key={src.id} value={src.id}>
+                    {src.name}
+                  </option>
+                ))}
+              </select>
+            )}
 
             <span className="text-zinc-400">Facecam:</span>
             <select
@@ -356,6 +392,14 @@ export function TopStatusBar({
           </div>
 
           <div className="flex items-center gap-2">
+            {state?.offAir.error && (
+              <span
+                className="max-w-64 truncate rounded border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[11px] text-rose-200"
+                title={state.offAir.error}
+              >
+                {state.offAir.error}
+              </span>
+            )}
             {state?.offAir.lastAutoReleaseReason && (
               <span className="text-[11px] text-amber-300">
                 Auto-released ({state.offAir.lastAutoReleaseReason})
@@ -490,23 +534,94 @@ export function TopStatusBar({
 
       {updateStatus && updateStatus.state !== 'idle' && (
         <div
-          className={`flex w-full items-center justify-between rounded-md px-3 py-1 text-[11px] ${
+          className={`flex w-full flex-col gap-1.5 rounded-md border px-3 py-2 text-[11px] ${
             updateStatus.state === 'error'
-              ? 'bg-rose-500/15 text-rose-300'
-              : updateStatus.state === 'downloaded' || updateStatus.state === 'available'
-                ? 'bg-emerald-500/15 text-emerald-300'
-                : 'bg-indigo-500/15 text-indigo-300'
+              ? 'border-rose-500/35 bg-rose-500/10 text-rose-200'
+              : updateStatus.state === 'downloaded'
+                ? 'border-[#10B981]/40 bg-[#10B981]/10 text-emerald-200'
+                : updateStatus.state === 'available' || updateStatus.state === 'downloading'
+                  ? 'border-[#00E5FF]/35 bg-[#1B2030] text-zinc-100'
+                  : 'border-[var(--border-bezel)] bg-[var(--bg-elevated)] text-zinc-200'
           }`}
         >
-          <span>{updateStatus.message}</span>
-          {updateStatus.state === 'downloaded' && (
-            <button
-              type="button"
-              onClick={onInstallUpdate}
-              className="font-semibold underline hover:text-white"
-            >
-              Restart to Install
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              {updateStatus.state === 'checking' && <RefreshCw className="h-3.5 w-3.5 animate-spin text-[#00E5FF]" />}
+              <span className="font-medium">{updateStatus.message}</span>
+              {updateStatus.state === 'downloading' && updateStatus.total ? (
+                <span className="font-mono text-[10px] text-zinc-400">
+                  {formatBytes(updateStatus.transferred ?? 0)} / {formatBytes(updateStatus.total)}
+                  {updateStatus.bytesPerSecond ? ` · ${formatBytes(updateStatus.bytesPerSecond)}/s` : ''}
+                </span>
+              ) : null}
+            </div>
+
+            <div className="flex items-center gap-2">
+              {updateStatus.state === 'available' && onDownloadUpdate && (
+                <button
+                  type="button"
+                  onClick={onDownloadUpdate}
+                  className="rounded bg-gradient-to-r from-[#00E5FF] to-[#A855F7] px-2.5 py-0.5 text-[11px] font-semibold text-slate-950 hover:brightness-110"
+                >
+                  Download Update
+                </button>
+              )}
+              {updateStatus.state === 'downloaded' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={onInstallUpdate}
+                    className="rounded bg-gradient-to-r from-[#00E5FF] to-[#A855F7] px-2.5 py-0.5 text-[11px] font-semibold text-slate-950 shadow-[0_0_12px_rgba(0,229,255,0.3)] hover:brightness-110"
+                  >
+                    Restart &amp; Install{updateStatus.availableVersion ? ` v${updateStatus.availableVersion}` : ''}
+                  </button>
+                  {onDismissUpdateBanner && (
+                    <button
+                      type="button"
+                      onClick={onDismissUpdateBanner}
+                      className="rounded border border-[var(--border-bezel)] bg-[var(--bg-panel)] px-2 py-0.5 text-[10px] text-zinc-300 hover:text-white"
+                      title="Installer will run automatically when you quit ComboCut"
+                    >
+                      Install on Quit
+                    </button>
+                  )}
+                </>
+              )}
+              {(updateStatus.state === 'error' || updateStatus.state === 'available') && onOpenReleases && (
+                <button
+                  type="button"
+                  onClick={onOpenReleases}
+                  className="underline decoration-[#00E5FF]/60 hover:text-[#00E5FF]"
+                >
+                  Open GitHub Releases
+                </button>
+              )}
+              {(updateStatus.state === 'up-to-date' || updateStatus.state === 'error') && onDismissUpdateBanner && (
+                <button
+                  type="button"
+                  onClick={onDismissUpdateBanner}
+                  className="text-zinc-400 hover:text-white"
+                  title="Dismiss"
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          </div>
+
+          {updateStatus.state === 'downloading' && (
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-900">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-[#00E5FF] to-[#A855F7] transition-all duration-200"
+                style={{ width: `${Math.max(2, Math.min(100, updateStatus.percent ?? 0))}%` }}
+              />
+            </div>
+          )}
+
+          {(updateStatus.state === 'available' || updateStatus.state === 'downloaded') && updateStatus.releaseNotes && (
+            <div className="max-h-16 overflow-y-auto whitespace-pre-line rounded border border-[var(--border-bezel)] bg-[var(--bg-panel)]/80 px-2 py-1 text-[10px] text-zinc-300">
+              {updateStatus.releaseNotes}
+            </div>
           )}
         </div>
       )}

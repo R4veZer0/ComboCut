@@ -22,6 +22,10 @@ export const EXPORTS_DIR = process.env.COMBOCUT_VIDEOS_DIR
     ? path.resolve(process.env.COMBOCUT_EXPORTS_DIR)
     : path.join(RUNTIME_DIR, 'exports');
 export const DATA_DIR = path.join(RUNTIME_DIR, 'data');
+export const WATERMARKS_DIR = path.join(RUNTIME_DIR, 'watermarks');
+export const WATERMARK_FONTS_DIR = path.join(WATERMARKS_DIR, 'fonts');
+export const TEMP_DIR = path.join(RUNTIME_DIR, 'temp');
+export const WAVEFORMS_DIR = path.join(RUNTIME_DIR, 'waveforms');
 
 export const BINS = {
   mediamtx: path.join(BIN_DIR, 'mediamtx.exe'),
@@ -62,7 +66,7 @@ export function resolveExportsDir(): string {
 }
 
 export function ensureRuntimeDirs(bufferDir = resolveBufferDir()): void {
-  for (const dir of [bufferDir, resolvePinnedDir(), resolveExportsDir(), DATA_DIR]) {
+  for (const dir of [bufferDir, resolvePinnedDir(), resolveExportsDir(), DATA_DIR, WATERMARKS_DIR, WATERMARK_FONTS_DIR, TEMP_DIR, WAVEFORMS_DIR]) {
     fs.mkdirSync(dir, { recursive: true });
   }
 }

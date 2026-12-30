@@ -1,1 +1,82 @@
 @import "tailwindcss";
+
+:root {
+  --bg-base: #0B0D14;
+  --bg-panel: #121621;
+  --bg-elevated: #1B2030;
+  --border-bezel: #2A3145;
+  --accent-cyan: #00E5FF;
+  --accent-violet: #A855F7;
+  --accent-magenta: #C026D3;
+  --accent-amber: #F59E0B;
+  --accent-emerald: #10B981;
+}
+
+html,
+body,
+#root {
+  background-color: var(--bg-base);
+  color: #e4e4e7;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+/* Subtle metallic bezel & cyber-waveform utilities */
+.cc-panel {
+  background-color: var(--bg-panel);
+  border-color: var(--border-bezel);
+}
+
+.cc-elevated {
+  background-color: var(--bg-elevated);
+  border-color: var(--border-bezel);
+}
+
+.cc-btn-primary {
+  background: linear-gradient(135deg, #00e5ff 0%, #a855f7 65%, #c026d3 100%);
+  color: #0b0d14;
+  font-weight: 700;
+  box-shadow: 0 0 14px rgba(0, 229, 255, 0.22);
+}
+
+.cc-btn-primary:hover {
+  filter: brightness(1.08);
+}
+
+/* Override flat zinc surfaces with brushed-carbon palette */
+.bg-zinc-950 {
+  background-color: var(--bg-base) !important;
+}
+
+.bg-zinc-900,
+.bg-zinc-900\/95,
+.bg-zinc-900\/50 {
+  background-color: var(--bg-panel) !important;
+}
+
+.bg-zinc-800 {
+  background-color: var(--bg-elevated) !important;
+}
+
+.border-zinc-800,
+.border-zinc-700 {
+  border-color: var(--border-bezel) !important;
+}
+
+/* Custom slim scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--bg-base);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-bezel);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #3b4561;
+}

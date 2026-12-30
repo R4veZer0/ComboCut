@@ -5,11 +5,13 @@ import {
   createRestreamTarget,
   deleteRestreamTarget,
   getAiWeights,
+  getClipEdit,
   getPinnedClip,
   getSettings,
   listAllNonDismissedClips,
   listRestreamTargets,
   listTimelineMarkers,
+  saveClipEdit,
   updatePinnedClipPaths,
   updateRestreamTarget,
   updateSettings,
@@ -17,17 +19,30 @@ import {
   type OffAirMode,
   type RestreamPlatform,
   type SubtitleCue,
+  type WatermarkConfig,
   type WhisperModelId,
 } from '../db/database.js';
 import { detectGpuEncoder, getCachedGpuEncoder } from '../services/gpuDetector.js';
 import {
+  BINS,
+  WATERMARKS_DIR,
+  WATERMARK_FONTS_DIR,
   ensureRuntimeDirs,
   resolveBufferDir,
+  resolveExportsDir,
   resolvePinnedDir,
   setCustomDvrDir,
   setCustomPinnedDir,
 } from '../config/paths.js';
 import { getLocalLanIp } from '../utils/process.js';
+import { clearActiveBufferAndTemp, getStorageBreakdown } from '../services/storageManager.js';
+import {
+  cancelClipRenderJob,
+  getClipRenderJob,
+  getOrGenerateWaveform,
+  probeClipAudioStreams,
+  startClipRenderJob,
+} from '../services/clipEditorService.js';
 import {
   ensureWhisperModel,
   generateSubtitlesForClip,
@@ -118,9 +133,17 @@ export function createApiRouter(deps: {
       aiSensitivity: 'high_recall' | 'balanced' | 'strict';
       aiMaxClipSec: number;
       brandWatermark: string;
+      watermarkConfig: Partial<WatermarkConfig>;
+      t1OffsetMs: number;
+      t2OffsetMs: number;
+      t3OffsetMs: number;
+      autoDeleteUnreviewedOnExit: boolean;
+      autoExpireUnreviewed7d: boolean;
+      autoCheckUpdates: boolean;
+      autoDownloadUpdates: boolean;
       offAirFacecam: import('../db/database.js').OffAirFacecamConfig;
     }>;
-    const updated = updateSettings(body);
+    const updated = updateSettings(body as Partial<import('../db/database.js').AppSettings>);
     if (body.dvrStorageDir !== undefined) {
       setCustomDvrDir(updated.dvrStorageDir);
     }
@@ -365,6 +388,323 @@ export function createApiRouter(deps: {
     res.json({ workers: deps.restream.getWorkerStatuses() });
   });
 
+  router.get('/storage/breakdown', (_req, res) => {
+    res.json(getStorageBreakdown());
+  });
+
+  router.post('/storage/clear-cache', (_req, res) => {
+    const result = clearActiveBufferAndTemp();
+    res.json({
+      ...result,
+      breakdown: getStorageBreakdown(),
+      dvrRetention: deps.dvrRetention.getStats(),
+    });
+  });
+
+  // --- Watermark Studio (Config, Logo & Font Asset Management) ---
+  router.get('/watermark/config', (_req, res) => {
+    res.json(getSettings().watermarkConfig);
+  });
+
+  router.post('/watermark/config', (req, res) => {
+    const patch = req.body as Partial<WatermarkConfig>;
+    const updated = updateSettings({ watermarkConfig: patch as WatermarkConfig });
+    res.json(updated.watermarkConfig);
+  });
+
+  router.post('/watermark/upload', (req, res) => {
+    const body = req.body as { filename?: string; dataUrl?: string };
+    if (!body.filename || !body.dataUrl) {
+      res.status(400).json({ error: 'filename and dataUrl are required' });
+      return;
+    }
+    const ext = path.extname(body.filename).toLowerCase();
+    if (ext !== '.png' && ext !== '.webp') {
+      res.status(400).json({ error: 'Only .png and .webp transparent logos are supported' });
+      return;
+    }
+    const match = body.dataUrl.match(/^data:image\/(png|webp);base64,(.+)$/i);
+    if (!match) {
+      res.status(400).json({ error: 'Invalid base64 PNG/WebP dataUrl' });
+      return;
+    }
+    const buf = Buffer.from(match[2], 'base64');
+    if (buf.byteLength > 5 * 1024 * 1024) {
+      res.status(400).json({ error: 'Logo must be <= 5 MB' });
+      return;
+    }
+    // Validate magic-byte file signature
+    const isPng =
+      buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+    const isWebp =
+      buf.length >= 12 &&
+      buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buf.subarray(8, 12).toString('ascii') === 'WEBP';
+    if (!isPng && !isWebp) {
+      res.status(400).json({ error: 'Invalid PNG or WebP file signature' });
+      return;
+    }
+
+    fs.mkdirSync(WATERMARKS_DIR, { recursive: true });
+    const prev = getSettings().watermarkConfig;
+    const prevFile = prev.activeLogoPath || prev.logoFilename;
+    if (prevFile) {
+      const oldPath = path.join(WATERMARKS_DIR, path.basename(prevFile));
+      if (fs.existsSync(oldPath)) fs.rmSync(oldPath, { force: true });
+    }
+
+    const safeName = `logo-${Date.now()}${ext}`;
+    fs.writeFileSync(path.join(WATERMARKS_DIR, safeName), buf);
+    const nextMode = prev.mode === 'off' ? 'logo' : prev.mode === 'text' ? 'logo_text' : prev.mode;
+    const updated = updateSettings({
+      watermarkConfig: { ...prev, mode: nextMode, activeLogoPath: safeName, logoFilename: safeName },
+    });
+    res.json({
+      ok: true,
+      logoFilename: safeName,
+      url: `/api/watermark/file/${safeName}`,
+      watermarkConfig: updated.watermarkConfig,
+      settings: updated,
+    });
+  });
+
+  router.delete('/watermark/logo', (_req, res) => {
+    const prev = getSettings().watermarkConfig;
+    const prevFile = prev.activeLogoPath || prev.logoFilename;
+    if (prevFile) {
+      const oldPath = path.join(WATERMARKS_DIR, path.basename(prevFile));
+      if (fs.existsSync(oldPath)) fs.rmSync(oldPath, { force: true });
+    }
+    const nextMode = prev.mode === 'logo_text' ? 'text' : prev.mode === 'logo' ? 'off' : prev.mode;
+    const updated = updateSettings({
+      watermarkConfig: { ...prev, mode: nextMode, activeLogoPath: '', logoFilename: '' },
+    });
+    res.json({ ok: true, watermarkConfig: updated.watermarkConfig, settings: updated });
+  });
+
+  router.get('/watermark/file/:name', (req, res) => {
+    const safeBase = path.basename(req.params.name);
+    const fullPath = path.join(WATERMARKS_DIR, safeBase);
+    if (!fs.existsSync(fullPath)) {
+      res.status(404).end();
+      return;
+    }
+    res.sendFile(fullPath);
+  });
+
+  router.post('/watermark/font', (req, res) => {
+    const body = req.body as { filename?: string; dataUrl?: string };
+    if (!body.filename || !body.dataUrl) {
+      res.status(400).json({ error: 'filename and dataUrl are required' });
+      return;
+    }
+    const ext = path.extname(body.filename).toLowerCase();
+    if (ext !== '.ttf' && ext !== '.otf') {
+      res.status(400).json({ error: 'Only .ttf and .otf font files are supported' });
+      return;
+    }
+    const base64Part = body.dataUrl.includes(',') ? body.dataUrl.split(',')[1] : body.dataUrl;
+    const buf = Buffer.from(base64Part, 'base64');
+    if (buf.byteLength > 5 * 1024 * 1024) {
+      res.status(400).json({ error: 'Font must be <= 5 MB' });
+      return;
+    }
+    const isTtf =
+      buf.length >= 4 &&
+      ((buf[0] === 0x00 && buf[1] === 0x01 && buf[2] === 0x00 && buf[3] === 0x00) ||
+        buf.subarray(0, 4).toString('ascii') === 'true');
+    const isOtf = buf.length >= 4 && buf.subarray(0, 4).toString('ascii') === 'OTTO';
+    if (!isTtf && !isOtf) {
+      res.status(400).json({ error: 'Invalid TTF/OTF font signature' });
+      return;
+    }
+
+    fs.mkdirSync(WATERMARK_FONTS_DIR, { recursive: true });
+    const prev = getSettings().watermarkConfig;
+    if (prev.activeFontFile) {
+      const oldFont = path.join(WATERMARK_FONTS_DIR, path.basename(prev.activeFontFile));
+      if (fs.existsSync(oldFont)) fs.rmSync(oldFont, { force: true });
+    }
+    const safeName = `font-${Date.now()}${ext}`;
+    fs.writeFileSync(path.join(WATERMARK_FONTS_DIR, safeName), buf);
+    const updated = updateSettings({
+      watermarkConfig: { ...prev, activeFontFile: safeName },
+    });
+    res.json({
+      ok: true,
+      fontFile: safeName,
+      url: `/api/watermark/font/${safeName}`,
+      watermarkConfig: updated.watermarkConfig,
+      settings: updated,
+    });
+  });
+
+  router.delete('/watermark/font', (_req, res) => {
+    const prev = getSettings().watermarkConfig;
+    if (prev.activeFontFile) {
+      const oldFont = path.join(WATERMARK_FONTS_DIR, path.basename(prev.activeFontFile));
+      if (fs.existsSync(oldFont)) fs.rmSync(oldFont, { force: true });
+    }
+    const updated = updateSettings({
+      watermarkConfig: { ...prev, activeFontFile: '' },
+    });
+    res.json({ ok: true, watermarkConfig: updated.watermarkConfig, settings: updated });
+  });
+
+  router.get('/watermark/font/:name', (req, res) => {
+    const safeBase = path.basename(req.params.name);
+    const fullPath = path.join(WATERMARK_FONTS_DIR, safeBase);
+    if (!fs.existsSync(fullPath)) {
+      res.status(404).end();
+      return;
+    }
+    res.sendFile(fullPath);
+  });
+
+  // --- Clip Editor Phase 1 (Non-Destructive State, Waveform, ffprobe Audio & Async Render) ---
+  router.get('/clips/:id/audio-streams', async (req, res) => {
+    const id = Number.parseInt(req.params.id, 10);
+    const clip = Number.isFinite(id) ? getPinnedClip(id) : null;
+    if (!clip) {
+      res.status(404).json({ error: 'Clip not found' });
+      return;
+    }
+    res.json({ tracks: await probeClipAudioStreams(clip.filePath) });
+  });
+
+  router.get('/clips/:id/edit', async (req, res) => {
+    const id = Number.parseInt(req.params.id, 10);
+    if (!Number.isFinite(id)) {
+      res.status(400).json({ error: 'Invalid clip id' });
+      return;
+    }
+    const clip = getPinnedClip(id);
+    if (!clip) {
+      res.status(404).json({ error: 'Clip not found' });
+      return;
+    }
+    const existing = getClipEdit(id);
+    if (existing) {
+      res.json(existing);
+      return;
+    }
+    const dur = Math.max(1, clip.durationSec || 30);
+    const probed = await probeClipAudioStreams(clip.filePath);
+    res.json({
+      clipId: id,
+      keptSegments: [{ id: 'seg-1', startSec: 0, endSec: dur }],
+      audioTracks: probed,
+      textOverlays: [],
+      targetAspect: '9:16',
+      inSec: 0,
+      outSec: dur,
+      cuts: [],
+      volT1: 1,
+      volT2: 1,
+      volT3: 1,
+      muteT1: false,
+      muteT2: false,
+      muteT3: false,
+      overlayText: '',
+      overlayPos: 'bottom',
+      overlayFont: 'Inter',
+      overlayColor: '#FFFFFF',
+      updatedAt: '',
+    });
+  });
+
+  router.post('/clips/:id/edit', (req, res) => {
+    const id = Number.parseInt(req.params.id, 10);
+    if (!Number.isFinite(id)) {
+      res.status(400).json({ error: 'Invalid clip id' });
+      return;
+    }
+    const clip = getPinnedClip(id);
+    if (!clip) {
+      res.status(404).json({ error: 'Clip not found' });
+      return;
+    }
+    const body = req.body as Partial<import('../db/database.js').ClipEditState>;
+    const dur = Math.max(1, clip.durationSec || 30);
+    const saved = saveClipEdit({
+      clipId: id,
+      keptSegments:
+        Array.isArray(body.keptSegments) && body.keptSegments.length > 0
+          ? body.keptSegments
+          : [{ id: 'seg-1', startSec: Math.max(0, Number(body.inSec ?? 0)), endSec: Math.max(0.5, Number(body.outSec ?? dur)) }],
+      audioTracks: Array.isArray(body.audioTracks) ? body.audioTracks : [],
+      textOverlays: Array.isArray(body.textOverlays) ? body.textOverlays : [],
+      targetAspect: body.targetAspect === '16:9' ? '16:9' : '9:16',
+      inSec: Math.max(0, Number(body.inSec ?? 0)),
+      outSec: Math.max(0.5, Number(body.outSec ?? dur)),
+      cuts: Array.isArray(body.cuts) ? body.cuts : [],
+      volT1: Math.min(2, Math.max(0, Number(body.volT1 ?? 1))),
+      volT2: Math.min(2, Math.max(0, Number(body.volT2 ?? 1))),
+      volT3: Math.min(2, Math.max(0, Number(body.volT3 ?? 1))),
+      muteT1: Boolean(body.muteT1),
+      muteT2: Boolean(body.muteT2),
+      muteT3: Boolean(body.muteT3),
+      overlayText: typeof body.overlayText === 'string' ? body.overlayText : '',
+      overlayPos: body.overlayPos === 'top' || body.overlayPos === 'center' ? body.overlayPos : 'bottom',
+      overlayFont: body.overlayFont ?? 'Inter',
+      overlayColor: typeof body.overlayColor === 'string' ? body.overlayColor : '#FFFFFF',
+    });
+    res.json(saved);
+  });
+
+  router.get('/clips/:id/waveform', async (req, res) => {
+    const id = Number.parseInt(req.params.id, 10);
+    const clip = Number.isFinite(id) ? getPinnedClip(id) : null;
+    if (!clip) {
+      res.json({ bins: [] });
+      return;
+    }
+    res.json({ bins: await getOrGenerateWaveform(id, clip.filePath) });
+  });
+
+  router.post('/clips/:id/render-edit', async (req, res) => {
+    const id = Number.parseInt(req.params.id, 10);
+    if (!Number.isFinite(id)) {
+      res.status(400).json({ error: 'Invalid clip id' });
+      return;
+    }
+    try {
+      const body = (req.body ?? {}) as {
+        watermarkCompositePng?: string;
+        textOverlayPngs?: Array<{
+          id: string;
+          pngDataUrl: string;
+          x: number;
+          y: number;
+          startSec: number;
+          endSec: number;
+        }>;
+      };
+      const job = await startClipRenderJob(id, body);
+      res.json(job);
+    } catch (err) {
+      res.status(404).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  router.get('/clips/render-jobs/:jobId', (req, res) => {
+    const job = getClipRenderJob(req.params.jobId);
+    if (!job) {
+      res.status(404).json({ error: 'Render job not found' });
+      return;
+    }
+    res.json(job);
+  });
+
+  router.post('/clips/render-jobs/:jobId/cancel', (req, res) => {
+    const job = cancelClipRenderJob(req.params.jobId);
+    if (!job) {
+      res.status(404).json({ error: 'Render job not found' });
+      return;
+    }
+    res.json(job);
+  });
+
   // --- 3-Track WASAPI Audio Subsystem ---
   const handleListAudioDevices = async (_req: unknown, res: { json: (v: unknown) => void; status: (c: number) => { json: (v: unknown) => void } }) => {
     try {
@@ -398,14 +738,14 @@ export function createApiRouter(deps: {
   router.get('/offair/devices', handleListVideoDevices);
   router.get('/devices/video', handleListVideoDevices);
 
-  router.post('/offair/start', (req, res) => {
+  router.post('/offair/start', async (req, res) => {
     const body = req.body as Partial<{
       mode: OffAirMode;
       dshowVideoDevice: string;
       dshowAudioDevice: string;
       webcamDevice: string;
     }>;
-    res.json(deps.offAir.start(body));
+    res.json(await deps.offAir.start(body));
   });
 
   router.post('/offair/stop', async (_req, res) => {

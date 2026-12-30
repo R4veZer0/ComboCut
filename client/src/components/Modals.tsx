@@ -20,7 +20,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import type { AiDetectionMode, AiSensitivity, AiVisualFocus, ControlRoomState } from '../types';
+import type { AiDetectionMode, AiSensitivity, AiVisualFocus, ControlRoomState, DesktopUpdateStatus, StorageBreakdown } from '../types';
 import { FEEDBACK_CATEGORIES, FEEDBACK_FORM_CONFIG, type FeedbackCategory } from '../config/feedbackForm';
 
 export function SetupWizardModal({
@@ -39,7 +39,7 @@ export function SetupWizardModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-      <div className="w-full max-w-lg rounded-xl border border-zinc-700 bg-zinc-900 p-5 text-xs shadow-2xl">
+      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl border border-[var(--border-bezel)] bg-[var(--bg-panel)] p-5 text-xs shadow-2xl">
         <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
           <div className="flex items-center gap-2">
             <Sparkles className="h-4 w-4 text-indigo-400" />
@@ -317,6 +317,15 @@ export function HelpSetupModal({
         <div className="flex-1 space-y-3 overflow-y-auto p-5 text-zinc-300">
           {tab === 'obs' && (
             <div className="space-y-3">
+              <div className="flex items-center gap-2 rounded-lg border border-[#2A3145] bg-[#0B0D14] p-2.5 text-[11px] text-zinc-300">
+                <img src="/logo.png" alt="ComboCut" className="h-7 w-7 rounded" />
+                <div>
+                  <div className="font-bold text-[#00E5FF]">ComboCut v0.3.0 Highlights</div>
+                  <div className="text-zinc-400">
+                    Off-Air Live Canvas Studio · Facecam Studio · Custom Watermark Studio · Clip Editor (Phase 1)
+                  </div>
+                </div>
+              </div>
               <p className="text-zinc-400">
                 Point OBS Studio at ComboCut&apos;s local RTMP server so ComboCut can record your rolling DVR buffer,
                 auto-detect highlights, and restream to Twitch, YouTube, or Kick simultaneously.
@@ -532,6 +541,11 @@ export function StorageSettingsModal({
   onChangePinnedLocation,
   onUpdateRetention,
   onPurgeBuffer,
+  updateStatus,
+  onCheckUpdates,
+  onDownloadUpdate,
+  onInstallUpdate,
+  onOpenReleases,
 }: {
   open: boolean;
   state: ControlRoomState | null;
@@ -545,13 +559,40 @@ export function StorageSettingsModal({
     aiVisualFocus?: AiVisualFocus;
     aiSensitivity?: AiSensitivity;
     aiMaxClipSec?: number;
+    autoDeleteUnreviewedOnExit?: boolean;
+    autoExpireUnreviewed7d?: boolean;
+    autoCheckUpdates?: boolean;
+    autoDownloadUpdates?: boolean;
   }) => void;
   onPurgeBuffer: () => Promise<void>;
+  updateStatus?: DesktopUpdateStatus | null;
+  onCheckUpdates?: () => void;
+  onDownloadUpdate?: () => void;
+  onInstallUpdate?: () => void;
+  onOpenReleases?: () => void;
 }) {
   const [moveExisting, setMoveExisting] = useState(true);
   const [purging, setPurging] = useState(false);
+  const [clearingCache, setClearingCache] = useState(false);
+  const [breakdown, setBreakdown] = useState<StorageBreakdown | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    void fetch('/api/storage/breakdown')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: StorageBreakdown | null) => {
+        if (data) setBreakdown(data);
+      })
+      .catch(() => {});
+  }, [open]);
 
   if (!open) return null;
+
+  const formatMb = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  const autoDeleteUnreviewedOnExit = state?.settings.autoDeleteUnreviewedOnExit ?? false;
+  const autoExpireUnreviewed7d = state?.settings.autoExpireUnreviewed7d ?? true;
+  const autoCheckUpdates = state?.settings.autoCheckUpdates ?? true;
+  const autoDownloadUpdates = state?.settings.autoDownloadUpdates ?? true;
 
   const stats = state?.dvrRetention;
   const bufferMinutes = state?.settings.bufferMinutes ?? 20;
@@ -563,7 +604,7 @@ export function StorageSettingsModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-      <div className="w-full max-w-lg rounded-xl border border-zinc-700 bg-zinc-900 p-5 text-xs shadow-2xl">
+      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl border border-[var(--border-bezel)] bg-[var(--bg-panel)] p-5 text-xs shadow-2xl">
         <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
           <div className="flex items-center gap-2">
             <HardDrive className="h-4 w-4 text-cyan-400" />
@@ -722,6 +763,172 @@ export function StorageSettingsModal({
             </div>
           </div>
 
+          {/* Storage & Cleanup */}
+          <div className="space-y-2.5 rounded-lg border border-zinc-800 bg-zinc-950 p-3">
+            <div className="flex items-center justify-between">
+              <div className="font-semibold text-zinc-200">Storage &amp; Cleanup</div>
+              <button
+                type="button"
+                disabled={clearingCache}
+                onClick={async () => {
+                  setClearingCache(true);
+                  try {
+                    const res = await fetch('/api/storage/clear-cache', { method: 'POST' });
+                    if (res.ok) {
+                      const data = (await res.json()) as { breakdown?: StorageBreakdown };
+                      if (data.breakdown) setBreakdown(data.breakdown);
+                    }
+                  } finally {
+                    setClearingCache(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1 rounded border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-50"
+              >
+                <Trash2 className="h-3 w-3" />
+                {clearingCache ? 'Clearing...' : 'Clear Temp & Cache Now'}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 text-[11px]">
+              <div className="rounded border border-zinc-800 bg-zinc-900/70 p-2">
+                <div className="text-[10px] text-zinc-400">App Cache / Buffer</div>
+                <div className="font-mono font-semibold text-cyan-300">
+                  {breakdown ? formatMb(breakdown.appCacheBytes) : '...'}
+                </div>
+              </div>
+              <div className="rounded border border-zinc-800 bg-zinc-900/70 p-2">
+                <div className="text-[10px] text-zinc-400">AI Models</div>
+                <div className="font-mono font-semibold text-violet-300">
+                  {breakdown ? formatMb(breakdown.aiModelsBytes) : '...'}
+                </div>
+              </div>
+              <div className="rounded border border-zinc-800 bg-zinc-900/70 p-2">
+                <div className="text-[10px] text-zinc-400">
+                  Pending Queue ({breakdown?.pendingQueueCount ?? 0})
+                </div>
+                <div className="font-mono font-semibold text-amber-300">
+                  {breakdown ? formatMb(breakdown.pendingQueueBytes) : '...'}
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-1.5 text-[11px] text-zinc-300">
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={autoDeleteUnreviewedOnExit}
+                  onChange={(e) =>
+                    onUpdateRetention({ autoDeleteUnreviewedOnExit: e.target.checked })
+                  }
+                />
+                Auto-delete unreviewed AI Queue clips on exit
+              </label>
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={autoExpireUnreviewed7d}
+                  onChange={(e) =>
+                    onUpdateRetention({ autoExpireUnreviewed7d: e.target.checked })
+                  }
+                />
+                Auto-expire unreviewed clips after 7 days
+              </label>
+            </div>
+          </div>
+
+          {/* App Updates (GitHub Releases + Pre-Releases) */}
+          <div className="space-y-2.5 rounded-lg border border-[var(--border-bezel)] bg-[var(--bg-elevated)] p-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="font-semibold text-zinc-100">
+                  App Updates (v{updateStatus?.currentVersion ?? '0.3.0'})
+                </div>
+                <div className="text-[10px] text-zinc-400">
+                  Checks GitHub Releases &amp; Pre-Releases at R4veZer0/ComboCut
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {updateStatus?.state === 'downloaded' && onInstallUpdate ? (
+                  <button
+                    type="button"
+                    onClick={onInstallUpdate}
+                    className="rounded bg-gradient-to-r from-[#00E5FF] to-[#A855F7] px-2.5 py-1 text-[11px] font-semibold text-slate-950 hover:brightness-110"
+                  >
+                    Restart &amp; Install
+                  </button>
+                ) : updateStatus?.state === 'available' && onDownloadUpdate ? (
+                  <button
+                    type="button"
+                    onClick={onDownloadUpdate}
+                    className="rounded bg-gradient-to-r from-[#00E5FF] to-[#A855F7] px-2.5 py-1 text-[11px] font-semibold text-slate-950 hover:brightness-110"
+                  >
+                    Download Update
+                  </button>
+                ) : onCheckUpdates ? (
+                  <button
+                    type="button"
+                    onClick={onCheckUpdates}
+                    disabled={updateStatus?.state === 'checking' || updateStatus?.state === 'downloading'}
+                    className="rounded border border-[var(--border-bezel)] bg-[var(--bg-panel)] px-2.5 py-1 text-[11px] text-zinc-200 hover:border-[#00E5FF]/50 disabled:opacity-50"
+                  >
+                    {updateStatus?.state === 'checking' ? 'Checking...' : 'Check for Updates'}
+                  </button>
+                ) : null}
+              </div>
+            </div>
+
+            {updateStatus && updateStatus.state !== 'idle' && (
+              <div className="space-y-1.5 rounded border border-[var(--border-bezel)] bg-[var(--bg-panel)] p-2 text-[11px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className={updateStatus.state === 'error' ? 'text-rose-300' : 'text-zinc-200'}>
+                    {updateStatus.message}
+                  </span>
+                  {onOpenReleases && (
+                    <button
+                      type="button"
+                      onClick={onOpenReleases}
+                      className="shrink-0 text-[10px] text-[#00E5FF] underline hover:text-white"
+                    >
+                      GitHub Releases
+                    </button>
+                  )}
+                </div>
+                {updateStatus.state === 'downloading' && (
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-900">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-[#00E5FF] to-[#A855F7]"
+                      style={{ width: `${Math.max(2, Math.min(100, updateStatus.percent ?? 0))}%` }}
+                    />
+                  </div>
+                )}
+                {updateStatus.releaseNotes && (
+                  <div className="max-h-14 overflow-y-auto whitespace-pre-line text-[10px] text-zinc-400">
+                    {updateStatus.releaseNotes}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="space-y-1.5 text-[11px] text-zinc-300">
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={autoCheckUpdates}
+                  onChange={(e) => onUpdateRetention({ autoCheckUpdates: e.target.checked })}
+                />
+                Automatically check for updates
+              </label>
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={autoDownloadUpdates}
+                  onChange={(e) => onUpdateRetention({ autoDownloadUpdates: e.target.checked })}
+                />
+                Automatically download updates in background
+              </label>
+            </div>
+          </div>
+
           {/* Manual Purge */}
           <div className="flex items-center justify-between rounded-lg border border-rose-500/25 bg-rose-500/5 p-3">
             <div className="text-[11px] text-zinc-300">
@@ -779,7 +986,7 @@ export function FeedbackModal({
   if (!open) return null;
 
   const diagnostics = [
-    'ComboCut v0.2.0',
+    'ComboCut v0.3.0',
     `GPU: ${state?.gpu?.selected ?? 'unknown'}${state?.gpu?.adapterName ? ` (${state.gpu.adapterName})` : ''}`,
     `Mode: ${state?.settings.appMode ?? 'onair'}`,
     `Whisper: ${state?.settings.whisperModel ?? 'base.en'}`,
@@ -835,7 +1042,7 @@ export function FeedbackModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-      <div className="w-full max-w-lg rounded-xl border border-zinc-700 bg-zinc-900 p-5 text-xs shadow-2xl">
+      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl border border-[var(--border-bezel)] bg-[var(--bg-panel)] p-5 text-xs shadow-2xl">
         <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
           <div className="flex items-center gap-2">
             <MessageSquarePlus className="h-4 w-4 text-amber-400" />
@@ -891,7 +1098,7 @@ export function FeedbackModal({
                 rows={4}
                 value={details}
                 onChange={(e) => setDetails(e.target.value)}
-                placeholder="Tell us what happened or what you'd like to see in v0.2.0..."
+                placeholder="Tell us what happened or what you'd like to see in v0.3.0..."
                 className="w-full rounded border border-zinc-700 bg-zinc-950 p-2 text-zinc-200 focus:border-indigo-500 focus:outline-none"
               />
             </div>

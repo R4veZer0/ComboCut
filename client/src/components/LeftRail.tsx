@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Download, Eye, Film, FolderKanban, HelpCircle, Layers, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { Check, Download, Eye, Film, FolderKanban, HelpCircle, Layers, Scissors, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import type { AiDetectionMode, AiHighlightItem, BatchExportJob, ControlRoomState, PinnedClip, VodItem } from '../types';
 
 const AI_MODE_META: Record<
@@ -78,6 +78,7 @@ interface LeftRailProps {
   activeClipId: number | null;
   onSelectLiveDvr: () => void;
   onSelectClip: (clip: PinnedClip) => void;
+  onEditClip?: (clip: PinnedClip) => void;
   onDeleteClip: (clip: PinnedClip) => void;
   onBatchExport?: (clipIds: number[]) => void;
   onClearBatchCompleted?: () => void;
@@ -102,6 +103,7 @@ export function LeftRail({
   activeClipId,
   onSelectLiveDvr,
   onSelectClip,
+  onEditClip,
   onDeleteClip,
   onBatchExport,
   onClearBatchCompleted,
@@ -425,6 +427,19 @@ export function LeftRail({
                       <span className="uppercase">{clip.triggerSource}</span>
                     </div>
                   </div>
+                  {onEditClip && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onEditClip(clip);
+                      }}
+                      className="rounded p-1 text-zinc-400 opacity-80 hover:bg-[#00E5FF]/20 hover:text-[#00E5FF] group-hover:opacity-100"
+                      title="Open in Clip Editor"
+                    >
+                      <Scissors className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={(e) => {

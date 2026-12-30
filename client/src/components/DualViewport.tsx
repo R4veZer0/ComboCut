@@ -1,15 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import { Camera, Crosshair, LayoutGrid, Maximize2, Shield, Volume2, VolumeX } from 'lucide-react';
 import { HlsPlayer } from './HlsPlayer';
+import { OffAirLiveCanvas } from './OffAirLiveCanvas';
+import { drawWatermarkOnCanvas } from '../utils/watermarkRenderer';
 import type {
   ColorPreset,
+  DesktopCaptureSource,
   LayoutMode,
   NormalizedRect,
   OffAirFacecamConfig,
+  OffAirMode,
   PinnedClip,
   SafeZonePlatform,
   SubtitleCue,
   SubtitleStyle,
+  WatermarkConfig,
 } from '../types';
 
 interface DualViewportProps {
@@ -42,9 +47,20 @@ interface DualViewportProps {
   offAirFacecam?: OffAirFacecamConfig;
   onOffAirFacecamChange?: (next: OffAirFacecamConfig) => void;
   hasOffAirWebcam?: boolean;
+  offAirRunning?: boolean;
+  releasingCamera?: boolean;
+  offAirMode?: OffAirMode;
+  dshowVideoDevice?: string;
+  selectedWebcam?: string;
+  selectedDesktopSourceId?: string;
+  onDesktopSourcesLoaded?: (sources: DesktopCaptureSource[]) => void;
+  watermarkConfig?: WatermarkConfig;
+  onWatermarkConfigChange?: (next: WatermarkConfig) => void;
+  snapWatermarkGuides?: boolean;
+  onToggleSnapWatermarkGuides?: () => void;
 }
 
-type DragTarget = 'gameplay' | 'facecam' | 'facecam_resize' | null;
+type DragTarget = 'gameplay' | 'facecam' | 'facecam_resize' | 'wm16x9' | 'wm9x16' | null;
 
 export function DualViewport({
   mode,
@@ -76,13 +92,76 @@ export function DualViewport({
   offAirFacecam,
   onOffAirFacecamChange,
   hasOffAirWebcam,
+  offAirRunning,
+  releasingCamera,
+  offAirMode = 'ddagrab',
+  dshowVideoDevice = '',
+  selectedWebcam = '',
+  selectedDesktopSourceId,
+  onDesktopSourcesLoaded,
+  watermarkConfig,
+  onWatermarkConfigChange,
+  snapWatermarkGuides = true,
 }: DualViewportProps) {
+  const stageRef = useRef<HTMLDivElement>(null);
   const sourceContainerRef = useRef<HTMLDivElement>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
+  const wmLogoImgRef = useRef<HTMLImageElement | null>(null);
+  const wmLogoUrlRef = useRef<string>('');
+  const [stageSize, setStageSize] = useState<{ width: number; height: number }>({ width: 960, height: 520 });
+  const [customFontName, setCustomFontName] = useState<string | undefined>(undefined);
   const [dragTarget, setDragTarget] = useState<DragTarget>(null);
   const [localToneMuted, setLocalToneMuted] = useState(true);
   const toneMuted = externalToneMuted ?? localToneMuted;
   const dragOffsetRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
+
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const update = () => {
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        setStageSize({ width: Math.floor(r.width), height: Math.floor(r.height) });
+      }
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const logo = watermarkConfig?.activeLogoPath || watermarkConfig?.logoFilename;
+    if (!logo) {
+      wmLogoImgRef.current = null;
+      wmLogoUrlRef.current = '';
+      return;
+    }
+    const url = `/api/watermark/file/${logo}`;
+    if (wmLogoUrlRef.current === url) return;
+    wmLogoUrlRef.current = url;
+    const img = new Image();
+    img.src = url;
+    img.onload = () => {
+      wmLogoImgRef.current = img;
+    };
+  }, [watermarkConfig?.activeLogoPath, watermarkConfig?.logoFilename]);
+
+  useEffect(() => {
+    const fontFile = watermarkConfig?.activeFontFile;
+    if (!fontFile) {
+      setCustomFontName(undefined);
+      return;
+    }
+    const familyName = `ComboCutCustomFont_${fontFile.replace(/[^a-z0-9]/gi, '')}`;
+    const ff = new FontFace(familyName, `url(/api/watermark/font/${fontFile})`);
+    ff.load()
+      .then((loaded) => {
+        document.fonts.add(loaded);
+        setCustomFontName(familyName);
+      })
+      .catch(() => setCustomFontName(undefined));
+  }, [watermarkConfig?.activeFontFile]);
 
   // Live 60fps 9:16 Canvas compositor reading from active <video>
   useEffect(() => {
@@ -189,7 +268,7 @@ export function DualViewport({
                 canvas.width,
                 canvas.height,
               );
-              const pipSize = Math.round(canvas.width * 0.3);
+              const pipSize = Math.round(canvas.width * 0.35);
               const pipX = canvas.width - pipSize - 10;
               const pipY = Math.round(canvas.height * 0.08);
               const r = 12;
@@ -280,7 +359,17 @@ export function DualViewport({
             ctx.fillText('9:16 Live Preview', canvas.width / 2, canvas.height / 2);
           }
 
-          if (watermarkText.trim()) {
+          if (watermarkConfig) {
+            drawWatermarkOnCanvas(
+              ctx,
+              canvas.width,
+              canvas.height,
+              '9:16',
+              watermarkConfig,
+              wmLogoImgRef.current,
+              customFontName,
+            );
+          } else if (watermarkText.trim()) {
             ctx.save();
             ctx.fillStyle = 'rgba(0,0,0,0.45)';
             ctx.fillRect(10, 10, Math.min(180, watermarkText.length * 7 + 16), 20);
@@ -385,6 +474,8 @@ export function DualViewport({
     subtitleStyle,
     speakerColor,
     watermarkText,
+    watermarkConfig,
+    customFontName,
     colorPreset,
     zoomScale,
     videoRef,
@@ -407,6 +498,22 @@ export function DualViewport({
     const bounds = sourceContainerRef.current.getBoundingClientRect();
     const normX = (e.clientX - bounds.left) / bounds.width;
     const normY = (e.clientY - bounds.top) / bounds.height;
+
+    if (dragTarget === 'wm16x9' && watermarkConfig && onWatermarkConfigChange) {
+      let nx = Math.max(0, Math.min(0.92, normX - dragOffsetRef.current.dx));
+      let ny = Math.max(0, Math.min(0.92, normY - dragOffsetRef.current.dy));
+      if (snapWatermarkGuides) {
+        if (nx < 0.04) nx = 0.03;
+        if (ny < 0.05) ny = 0.04;
+        if (ny > 0.86) ny = 0.88;
+      }
+      onWatermarkConfigChange({
+        ...watermarkConfig,
+        layout16x9: { ...watermarkConfig.layout16x9, x: Number(nx.toFixed(3)), y: Number(ny.toFixed(3)) },
+        pos16x9: { x: Number(nx.toFixed(3)), y: Number(ny.toFixed(3)) },
+      });
+      return;
+    }
 
     if (dragTarget === 'facecam_resize') {
       const nextWidth = Math.min(0.5, Math.max(0.15, normX - facecamRect.x));
@@ -444,8 +551,19 @@ export function DualViewport({
     }
   }
 
+  const gap = 16;
+  const headerH = 24;
+  const availH = Math.max(200, stageSize.height - headerH);
+  const availW = Math.max(360, stageSize.width);
+  const maxW9 = Math.round(availW * 0.28);
+  const w9 = Math.max(140, Math.min(maxW9, Math.round(availH * (9 / 16))));
+  const h9 = Math.round(w9 * (16 / 9));
+  const remW = Math.max(240, availW - w9 - gap);
+  const w16 = Math.round(Math.min(remW, availH * (16 / 9)));
+  const h16 = Math.round(w16 * (9 / 16));
+
   return (
-    <section className="flex flex-1 flex-col overflow-hidden bg-zinc-950 p-3">
+    <section className="flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden bg-zinc-950 p-3">
       {/* Toolbar */}
       <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -535,14 +653,14 @@ export function DualViewport({
       </div>
 
       {/* Dual Viewports */}
-      <div className="flex flex-1 items-center justify-center gap-4 overflow-hidden">
+      <div ref={stageRef} className="flex min-w-0 min-h-0 flex-1 items-center justify-center gap-4 overflow-hidden">
         {/* 16:9 Source + Draggable Boxes */}
-        <div className="flex flex-1 flex-col items-center">
-          <div className="mb-1 flex w-full items-center justify-between text-[11px] text-zinc-400">
-            <span>
+        <div className="flex shrink-0 flex-col items-center">
+          <div style={{ width: w16 }} className="mb-1 flex items-center justify-between gap-2 text-[11px] text-zinc-400">
+            <span className="truncate">
               16:9 Source ({loadedClip ? `Pinned: ${loadedClip.filename}` : 'Live DVR Buffer'})
             </span>
-            <span className="font-mono text-[10px] text-zinc-500">
+            <span className="shrink-0 font-mono text-[10px] text-zinc-500">
               Game ({gameplayRect.x.toFixed(2)},{gameplayRect.y.toFixed(2)}) • Cam ({facecamRect.x.toFixed(2)},{facecamRect.y.toFixed(2)})
             </span>
           </div>
@@ -552,7 +670,8 @@ export function DualViewport({
             onPointerMove={handlePointerMove}
             onPointerUp={() => setDragTarget(null)}
             onPointerLeave={() => setDragTarget(null)}
-            className="relative aspect-video w-full max-w-2xl overflow-hidden rounded-lg border border-zinc-800 bg-black select-none"
+            style={{ width: w16, height: h16 }}
+            className="relative overflow-hidden rounded-lg border border-zinc-800 bg-black select-none"
           >
             {loadedClip ? (
               <video
@@ -561,6 +680,17 @@ export function DualViewport({
                 controls
                 playsInline
                 className="h-full w-full object-contain"
+              />
+            ) : mode === 'offair' && !offAirRunning ? (
+              <OffAirLiveCanvas
+                active={!loadedClip && mode === 'offair' && !offAirRunning}
+                releaseForRecording={Boolean(releasingCamera)}
+                offAirMode={offAirMode}
+                dshowVideoDevice={dshowVideoDevice}
+                selectedWebcam={selectedWebcam}
+                facecamConfig={offAirFacecam ?? { x: 0.74, y: 0.68, widthPct: 24, zoom: 1, mirror: false, shape: 'rounded', border: true }}
+                selectedDesktopSourceId={selectedDesktopSourceId}
+                onDesktopSourcesLoaded={onDesktopSourcesLoaded}
               />
             ) : (
               <HlsPlayer
@@ -571,6 +701,52 @@ export function DualViewport({
                 toneMuted={toneMuted}
                 onOpenObsGuide={onOpenObsGuide}
               />
+            )}
+
+            {/* Draggable 16:9 Watermark Overlay */}
+            {watermarkConfig && watermarkConfig.mode !== 'off' && (
+              <div
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  const container = sourceContainerRef.current;
+                  if (!container) return;
+                  const rect = container.getBoundingClientRect();
+                  const nx = (e.clientX - rect.left) / rect.width;
+                  const ny = (e.clientY - rect.top) / rect.height;
+                  dragOffsetRef.current = {
+                    dx: nx - watermarkConfig.layout16x9.x,
+                    dy: ny - watermarkConfig.layout16x9.y,
+                  };
+                  setDragTarget('wm16x9');
+                }}
+                style={{
+                  left: `${watermarkConfig.layout16x9.x * 100}%`,
+                  top: `${watermarkConfig.layout16x9.y * 100}%`,
+                  opacity: watermarkConfig.layout16x9.opacity,
+                  fontFamily: customFontName || watermarkConfig.fontFamily,
+                  color: watermarkConfig.textColor,
+                  backgroundColor:
+                    watermarkConfig.backdrop === 'pill'
+                      ? watermarkConfig.backdropColor
+                      : 'transparent',
+                  padding: watermarkConfig.backdrop === 'pill' ? '2px 6px' : '0px',
+                  borderRadius: watermarkConfig.backdrop === 'pill' ? `${watermarkConfig.pillRadius}px` : '0px',
+                }}
+                className="absolute z-10 flex cursor-move items-center gap-1.5 text-[11px] font-bold drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)] select-none"
+                title="Drag to move 16:9 watermark"
+              >
+                {(watermarkConfig.mode === 'logo' || watermarkConfig.mode === 'logo_text') &&
+                  (watermarkConfig.activeLogoPath || watermarkConfig.logoFilename) && (
+                    <img
+                      src={`/api/watermark/file/${watermarkConfig.activeLogoPath || watermarkConfig.logoFilename}`}
+                      alt=""
+                      className="pointer-events-none h-4 w-auto object-contain"
+                    />
+                  )}
+                {(watermarkConfig.mode === 'text' || watermarkConfig.mode === 'logo_text') && (
+                  <span>{watermarkConfig.text}</span>
+                )}
+              </div>
             )}
 
             {/* Draggable Gameplay Box */}
@@ -631,8 +807,47 @@ export function DualViewport({
 
         {/* 9:16 Live Vertical Preview */}
         <div className="flex shrink-0 flex-col items-center">
-          <div className="mb-1 text-[11px] text-zinc-400">9:16 Vertical Preview</div>
-          <div className="relative h-[380px] w-[214px] overflow-hidden rounded-xl border border-zinc-700 bg-zinc-900 shadow-lg">
+          <div style={{ width: w9 }} className="mb-1 truncate text-center text-[11px] text-zinc-400">
+            9:16 Vertical Preview (drag watermark)
+          </div>
+          <div
+            onPointerDown={(e) => {
+              if (!watermarkConfig || watermarkConfig.mode === 'off' || !onWatermarkConfigChange) return;
+              const box = e.currentTarget.getBoundingClientRect();
+              const nx = (e.clientX - box.left) / box.width;
+              const ny = (e.clientY - box.top) / box.height;
+              if (
+                Math.abs(nx - watermarkConfig.layout9x16.x) < 0.35 &&
+                Math.abs(ny - watermarkConfig.layout9x16.y) < 0.18
+              ) {
+                dragOffsetRef.current = {
+                  dx: nx - watermarkConfig.layout9x16.x,
+                  dy: ny - watermarkConfig.layout9x16.y,
+                };
+                setDragTarget('wm9x16');
+              }
+            }}
+            onPointerMove={(e) => {
+              if (dragTarget !== 'wm9x16' || !watermarkConfig || !onWatermarkConfigChange) return;
+              const box = e.currentTarget.getBoundingClientRect();
+              let nx = Math.max(0, Math.min(0.88, (e.clientX - box.left) / box.width - dragOffsetRef.current.dx));
+              let ny = Math.max(0, Math.min(0.92, (e.clientY - box.top) / box.height - dragOffsetRef.current.dy));
+              if (snapWatermarkGuides) {
+                if (nx < 0.05) nx = 0.04;
+                if (ny < 0.05) ny = 0.05;
+                if (ny > 0.85) ny = 0.86;
+              }
+              onWatermarkConfigChange({
+                ...watermarkConfig,
+                layout9x16: { ...watermarkConfig.layout9x16, x: Number(nx.toFixed(3)), y: Number(ny.toFixed(3)) },
+                pos9x16: { x: Number(nx.toFixed(3)), y: Number(ny.toFixed(3)) },
+              });
+            }}
+            onPointerUp={() => setDragTarget(null)}
+            onPointerLeave={() => setDragTarget(null)}
+            style={{ width: w9, height: h9 }}
+            className="relative overflow-hidden rounded-xl border border-zinc-700 bg-zinc-900 shadow-lg select-none"
+          >
             <canvas
               ref={previewCanvasRef}
               width={270}

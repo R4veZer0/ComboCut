@@ -24,7 +24,16 @@ export class HlsDvrManager extends EventEmitter {
   private statsTimer: NodeJS.Timeout | null = null;
   private restartTimer: NodeJS.Timeout | null = null;
   private shouldRun = false;
+  private standbyMode = true;
   private lastError: string | undefined;
+
+  setStandbyMode(standby: boolean): void {
+    if (this.standbyMode === standby) return;
+    this.standbyMode = standby;
+    if (this.shouldRun) {
+      void this.restart();
+    }
+  }
 
   private getEffectiveBufferDir(): { bufferDir: string; ramDiskActive: boolean; bufferMinutes: number } {
     const settings = getSettings();
@@ -56,8 +65,10 @@ export class HlsDvrManager extends EventEmitter {
       return;
     }
 
-    // 2s segments -> 30 segments per minute
-    const hlsListSize = Math.max(15, bufferMinutes * 30);
+    // 2s segments -> cap at 180 segments (~6m), or 5 segments in SMPTE standby
+    const hlsListSize = this.standbyMode
+      ? 5
+      : Math.min(180, Math.max(15, bufferMinutes * 30));
     const playlistPath = path.join(bufferDir, 'live.m3u8');
     const segmentPattern = path.join(bufferDir, 'seg_%06d.ts');
 
@@ -71,7 +82,7 @@ export class HlsDvrManager extends EventEmitter {
       '-hls_time', '2',
       '-hls_list_size', String(hlsListSize),
       '-hls_delete_threshold', '4',
-      '-hls_flags', 'append_list+delete_segments+omit_endlist+independent_segments+temp_file',
+      '-hls_flags', 'delete_segments+omit_endlist+independent_segments+temp_file',
       '-hls_segment_filename', segmentPattern,
       playlistPath,
     ];

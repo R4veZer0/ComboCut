@@ -28,6 +28,11 @@ import { VodWatcherManager } from './services/vodWatcherManager.js';
 import { PinnedClipManager } from './services/pinnedClipManager.js';
 import { ChatMonitor } from './services/chatMonitor.js';
 import { AiHighlightFunnel } from './services/aiHighlightFunnel.js';
+import {
+  cleanupOrphanedStaging,
+  clearActiveBufferAndTemp,
+  deletePendingUnreviewedOnExit,
+} from './services/storageManager.js';
 import { ClipExportManager } from './services/clipExportManager.js';
 import { BatchExportQueue } from './services/batchExportQueue.js';
 import { getWhisperDownloadState, listWhisperModels, subtitleEvents } from './services/subtitleService.js';
@@ -63,7 +68,7 @@ async function bootstrap() {
 
   const app = express();
   app.use(cors());
-  app.use(express.json());
+  app.use(express.json({ limit: '10mb' }));
 
   // Serve dynamic buffer dir (supports RAM-disk path switching at runtime)
   app.use('/buffer', (req, res, next) => {
@@ -209,6 +214,7 @@ async function bootstrap() {
   mediaMtx.on('programOnline', () => {
     isProgramOnline = true;
     chatMonitor.setOnAir(true);
+    hlsDvr.setStandbyMode(false);
     console.log('[Broadcast] live/program is ONLINE -> releasing Off-Air & switching relay to live OBS');
     void offAir.releaseForOnAir('RTMP live/program became active').then(async () => {
       if (getSettings().appMode === 'onair') {
@@ -222,9 +228,12 @@ async function bootstrap() {
   mediaMtx.on('programOffline', () => {
     isProgramOnline = false;
     chatMonitor.setOnAir(obsWs.getStatus().connected);
-    console.log('[Broadcast] live/program is OFFLINE -> failing over relay to standby bars & keeping HLS DVR alive');
+    hlsDvr.setStandbyMode(true);
+    clearActiveBufferAndTemp();
+    console.log('[Broadcast] live/program is OFFLINE -> failing over relay to standby bars & clearing live buffer');
   });
 
+  cleanupOrphanedStaging();
   mediaMtx.start();
   dvrRetention.start();
   aiFunnel.setActiveSourceCheck(() => isProgramOnline || offAir.getStatus().running);
@@ -259,6 +268,8 @@ async function bootstrap() {
     await hlsDvr.stop();
     await programRelay.stop();
     await mediaMtx.stop();
+    deletePendingUnreviewedOnExit();
+    clearActiveBufferAndTemp();
     server.close(() => process.exit(0));
   }
 

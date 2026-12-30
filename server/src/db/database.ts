@@ -22,6 +22,124 @@ export type AiHighlightStatus = 'pending' | 'approved' | 'auto_exported' | 'dism
 export type AiDetectionMode = 'audio_visual' | 'audio_only' | 'visual_only' | 'off';
 export type AiVisualFocus = 'balanced' | 'clutch_heavy' | 'funny_reactions';
 export type AiSensitivity = 'high_recall' | 'balanced' | 'strict';
+export type WatermarkFont =
+  | 'Inter'
+  | 'Montserrat'
+  | 'Bebas Neue'
+  | 'JetBrains Mono'
+  | 'Space Grotesk'
+  | 'Impact'
+  | 'Consolas'
+  | 'Arial Black';
+export type WatermarkBackdrop = 'none' | 'shadow' | 'pill';
+export type WatermarkMode = 'off' | 'text' | 'logo' | 'logo_text';
+export type WatermarkLayout = 'horizontal' | 'stacked';
+export type WatermarkAnchor = 'tl' | 'tr' | 'bl' | 'br';
+
+export interface WatermarkViewportLayout {
+  x: number;
+  y: number;
+  anchor: WatermarkAnchor;
+  scale: number;
+  opacity: number;
+}
+
+export interface WatermarkConfig {
+  mode: WatermarkMode;
+  text: string;
+  fontFamily: WatermarkFont;
+  textColor: string;
+  layout: WatermarkLayout;
+  logoTextGap: number;
+  backdrop: WatermarkBackdrop;
+  backdropColor: string;
+  backdropOpacity: number;
+  pillPadding: number;
+  pillRadius: number;
+  layout16x9: WatermarkViewportLayout;
+  layout9x16: WatermarkViewportLayout;
+  activeLogoPath: string;
+  activeFontFile: string;
+  // Legacy aliases kept for seamless migration/compat
+  logoFilename: string;
+  scale: number;
+  opacity: number;
+  pos16x9: { x: number; y: number };
+  pos9x16: { x: number; y: number };
+}
+
+export const DEFAULT_WATERMARK_CONFIG: WatermarkConfig = {
+  mode: 'text',
+  text: '@ComboCut',
+  fontFamily: 'Inter',
+  textColor: '#FFFFFF',
+  layout: 'horizontal',
+  logoTextGap: 8,
+  backdrop: 'shadow',
+  backdropColor: '#000000',
+  backdropOpacity: 0.55,
+  pillPadding: 10,
+  pillRadius: 12,
+  layout16x9: { x: 0.03, y: 0.04, anchor: 'tl', scale: 1.0, opacity: 0.9 },
+  layout9x16: { x: 0.06, y: 0.06, anchor: 'tl', scale: 1.0, opacity: 0.9 },
+  activeLogoPath: '',
+  activeFontFile: '',
+  logoFilename: '',
+  scale: 1.0,
+  opacity: 0.9,
+  pos16x9: { x: 0.03, y: 0.04 },
+  pos9x16: { x: 0.06, y: 0.06 },
+};
+
+export interface ClipEditSegment {
+  id: string;
+  startSec: number;
+  endSec: number;
+}
+
+export interface ClipAudioTrackEdit {
+  index: number;
+  label: string;
+  volume: number;
+  muted: boolean;
+}
+
+export interface ClipTextOverlay {
+  id: string;
+  text: string;
+  startSec: number;
+  endSec: number;
+  x: number;
+  y: number;
+  fontFamily: WatermarkFont;
+  fontSize: number;
+  color: string;
+  backdrop: WatermarkBackdrop;
+  backdropColor: string;
+  backdropOpacity: number;
+}
+
+export interface ClipEditState {
+  clipId: number;
+  keptSegments: ClipEditSegment[];
+  audioTracks: ClipAudioTrackEdit[];
+  textOverlays: ClipTextOverlay[];
+  targetAspect: '16:9' | '9:16';
+  inSec: number;
+  outSec: number;
+  cuts: Array<{ startSec: number; endSec: number }>;
+  volT1: number;
+  volT2: number;
+  volT3: number;
+  muteT1: boolean;
+  muteT2: boolean;
+  muteT3: boolean;
+  overlayText: string;
+  overlayPos: 'top' | 'center' | 'bottom';
+  overlayFont: WatermarkFont;
+  overlayColor: string;
+  updatedAt: string;
+}
 
 export interface NormalizedRect {
   x: number;
@@ -113,9 +231,9 @@ export interface OffAirFacecamConfig {
 }
 
 export const DEFAULT_OFF_AIR_FACECAM: OffAirFacecamConfig = {
-  x: 0.73,
+  x: 0.74,
   y: 0.68,
-  widthPct: 25,
+  widthPct: 24,
   zoom: 1.0,
   mirror: false,
   shape: 'rounded',
@@ -180,6 +298,14 @@ export interface AppSettings {
   aiSensitivity: AiSensitivity;
   aiMaxClipSec: number;
   brandWatermark: string;
+  watermarkConfig: WatermarkConfig;
+  t1OffsetMs: number;
+  t2OffsetMs: number;
+  t3OffsetMs: number;
+  autoDeleteUnreviewedOnExit: boolean;
+  autoExpireUnreviewed7d: boolean;
+  autoCheckUpdates: boolean;
+  autoDownloadUpdates: boolean;
   offAirFacecam: OffAirFacecamConfig;
 }
 
@@ -272,6 +398,24 @@ function initSchema(database: DatabaseSync): void {
       signal TEXT PRIMARY KEY,
       weight REAL NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS clip_edits (
+      clip_id INTEGER PRIMARY KEY,
+      in_sec REAL NOT NULL DEFAULT 0,
+      out_sec REAL NOT NULL DEFAULT 0,
+      cuts_json TEXT NOT NULL DEFAULT '[]',
+      vol_t1 REAL NOT NULL DEFAULT 1.0,
+      vol_t2 REAL NOT NULL DEFAULT 1.0,
+      vol_t3 REAL NOT NULL DEFAULT 1.0,
+      mute_t1 INTEGER NOT NULL DEFAULT 0,
+      mute_t2 INTEGER NOT NULL DEFAULT 0,
+      mute_t3 INTEGER NOT NULL DEFAULT 0,
+      overlay_text TEXT NOT NULL DEFAULT '',
+      overlay_pos TEXT NOT NULL DEFAULT 'bottom',
+      overlay_font TEXT NOT NULL DEFAULT 'Inter',
+      overlay_color TEXT NOT NULL DEFAULT '#FFFFFF',
+      updated_at TEXT NOT NULL
+    );
   `);
 
   const clipCols = database
@@ -283,6 +427,12 @@ function initSchema(database: DatabaseSync): void {
   }
   if (!colNames.has('subtitles_json')) {
     database.exec("ALTER TABLE pinned_clips ADD COLUMN subtitles_json TEXT NOT NULL DEFAULT '[]'");
+  }
+  const editCols = database
+    .prepare('PRAGMA table_info(clip_edits)')
+    .all() as unknown as Array<{ name: string }>;
+  if (!editCols.some((c) => c.name === 'recipe_json')) {
+    database.exec("ALTER TABLE clip_edits ADD COLUMN recipe_json TEXT NOT NULL DEFAULT '{}'");
   }
   if (!colNames.has('srt_path')) {
     database.exec("ALTER TABLE pinned_clips ADD COLUMN srt_path TEXT NOT NULL DEFAULT ''");
@@ -323,6 +473,14 @@ function initSchema(database: DatabaseSync): void {
     aiSensitivity: 'balanced',
     aiMaxClipSec: '180',
     brandWatermark: '@ComboCut',
+    watermarkConfig: JSON.stringify(DEFAULT_WATERMARK_CONFIG),
+    t1OffsetMs: '0',
+    t2OffsetMs: '0',
+    t3OffsetMs: '0',
+    autoDeleteUnreviewedOnExit: 'false',
+    autoExpireUnreviewed7d: 'true',
+    autoCheckUpdates: 'true',
+    autoDownloadUpdates: 'true',
     offAirFacecam: JSON.stringify(DEFAULT_OFF_AIR_FACECAM),
   };
 
@@ -385,9 +543,124 @@ export function getSettings(): AppSettings {
     aiSensitivity,
     aiMaxClipSec,
     brandWatermark: map.get('brandWatermark') ?? '@ComboCut',
+    watermarkConfig: sanitizeWatermarkConfig(
+      safeParseJson<Partial<WatermarkConfig> | null>(map.get('watermarkConfig') ?? '', null),
+      map.get('brandWatermark') ?? '@ComboCut',
+    ),
+    t1OffsetMs: clampNum(map.get('t1OffsetMs'), -500, 500, 0),
+    t2OffsetMs: clampNum(map.get('t2OffsetMs'), -500, 500, 0),
+    t3OffsetMs: clampNum(map.get('t3OffsetMs'), -500, 500, 0),
+    autoDeleteUnreviewedOnExit: map.get('autoDeleteUnreviewedOnExit') === 'true',
+    autoExpireUnreviewed7d: map.get('autoExpireUnreviewed7d') !== 'false',
+    autoCheckUpdates: map.get('autoCheckUpdates') !== 'false',
+    autoDownloadUpdates: map.get('autoDownloadUpdates') !== 'false',
     offAirFacecam: sanitizeFacecamConfig(
       safeParseJson(map.get('offAirFacecam') ?? '', DEFAULT_OFF_AIR_FACECAM),
     ),
+  };
+}
+
+function sanitizeWatermarkViewportLayout(
+  raw: Partial<WatermarkViewportLayout> | undefined,
+  legacyPos: { x?: number; y?: number } | undefined,
+  fallback: WatermarkViewportLayout,
+  fallbackScale: number,
+  fallbackOpacity: number,
+): WatermarkViewportLayout {
+  const anchor: WatermarkAnchor =
+    raw?.anchor === 'tr' || raw?.anchor === 'bl' || raw?.anchor === 'br' ? raw.anchor : 'tl';
+  return {
+    x: clampNum(raw?.x ?? legacyPos?.x, 0, 0.94, fallback.x),
+    y: clampNum(raw?.y ?? legacyPos?.y, 0, 0.94, fallback.y),
+    anchor,
+    scale: clampNum(raw?.scale, 0.5, 2.0, fallbackScale),
+    opacity: clampNum(raw?.opacity, 0.1, 1.0, fallbackOpacity),
+  };
+}
+
+function sanitizeWatermarkConfig(
+  raw: Partial<WatermarkConfig> | null | undefined,
+  legacyHandle?: string,
+): WatermarkConfig {
+  const allowedFonts: WatermarkFont[] = [
+    'Inter',
+    'Montserrat',
+    'Bebas Neue',
+    'JetBrains Mono',
+    'Space Grotesk',
+    'Impact',
+    'Consolas',
+    'Arial Black',
+  ];
+  const font: WatermarkFont = allowedFonts.includes(raw?.fontFamily as WatermarkFont)
+    ? (raw!.fontFamily as WatermarkFont)
+    : 'Inter';
+  const backdrop: WatermarkBackdrop =
+    raw?.backdrop === 'none' || raw?.backdrop === 'pill' ? raw.backdrop : 'shadow';
+  const activeLogoPath =
+    typeof raw?.activeLogoPath === 'string'
+      ? raw.activeLogoPath
+      : typeof raw?.logoFilename === 'string'
+        ? raw.logoFilename
+        : '';
+  const text =
+    typeof raw?.text === 'string'
+      ? raw.text
+      : typeof legacyHandle === 'string'
+        ? legacyHandle
+        : DEFAULT_WATERMARK_CONFIG.text;
+  const mode: WatermarkMode =
+    raw?.mode === 'off' || raw?.mode === 'text' || raw?.mode === 'logo' || raw?.mode === 'logo_text'
+      ? raw.mode
+      : activeLogoPath && text.trim()
+        ? 'logo_text'
+        : activeLogoPath
+          ? 'logo'
+          : text.trim()
+            ? 'text'
+            : 'off';
+  const layout: WatermarkLayout = raw?.layout === 'stacked' ? 'stacked' : 'horizontal';
+  const baseScale = clampNum(raw?.scale, 0.5, 2.0, DEFAULT_WATERMARK_CONFIG.scale);
+  const baseOpacity = clampNum(raw?.opacity, 0.1, 1.0, DEFAULT_WATERMARK_CONFIG.opacity);
+  const layout16x9 = sanitizeWatermarkViewportLayout(
+    raw?.layout16x9,
+    raw?.pos16x9,
+    DEFAULT_WATERMARK_CONFIG.layout16x9,
+    baseScale,
+    baseOpacity,
+  );
+  const layout9x16 = sanitizeWatermarkViewportLayout(
+    raw?.layout9x16,
+    raw?.pos9x16,
+    DEFAULT_WATERMARK_CONFIG.layout9x16,
+    baseScale,
+    baseOpacity,
+  );
+
+  return {
+    mode,
+    text,
+    fontFamily: font,
+    textColor: typeof raw?.textColor === 'string' && /^#[0-9a-f]{6}$/i.test(raw.textColor) ? raw.textColor : '#FFFFFF',
+    layout,
+    logoTextGap: clampNum(raw?.logoTextGap, 0, 32, DEFAULT_WATERMARK_CONFIG.logoTextGap),
+    backdrop,
+    backdropColor:
+      typeof raw?.backdropColor === 'string' && /^#[0-9a-f]{6}$/i.test(raw.backdropColor)
+        ? raw.backdropColor
+        : '#000000',
+    backdropOpacity: clampNum(raw?.backdropOpacity, 0, 1.0, DEFAULT_WATERMARK_CONFIG.backdropOpacity),
+    pillPadding: clampNum(raw?.pillPadding, 2, 28, DEFAULT_WATERMARK_CONFIG.pillPadding),
+    pillRadius: clampNum(raw?.pillRadius, 0, 32, DEFAULT_WATERMARK_CONFIG.pillRadius),
+    layout16x9,
+    layout9x16,
+    activeLogoPath,
+    activeFontFile: typeof raw?.activeFontFile === 'string' ? raw.activeFontFile : '',
+    logoFilename: activeLogoPath,
+    scale: layout9x16.scale,
+    opacity: layout9x16.opacity,
+    pos16x9: { x: layout16x9.x, y: layout16x9.y },
+    pos9x16: { x: layout9x16.x, y: layout9x16.y },
   };
 }
 
@@ -468,6 +741,35 @@ export function updateSettings(patch: Partial<AppSettings>): AppSettings {
     const current = getSettings().offAirFacecam;
     const merged = sanitizeFacecamConfig({ ...current, ...patch.offAirFacecam });
     upsert.run('offAirFacecam', JSON.stringify(merged));
+  }
+  if (patch.watermarkConfig !== undefined) {
+    const current = getSettings().watermarkConfig;
+    const merged = sanitizeWatermarkConfig({ ...current, ...patch.watermarkConfig });
+    upsert.run('watermarkConfig', JSON.stringify(merged));
+    if (patch.watermarkConfig.text !== undefined) {
+      upsert.run('brandWatermark', merged.text);
+    }
+  }
+  if (patch.t1OffsetMs !== undefined) {
+    upsert.run('t1OffsetMs', String(Math.round(clampNum(patch.t1OffsetMs, -500, 500, 0))));
+  }
+  if (patch.t2OffsetMs !== undefined) {
+    upsert.run('t2OffsetMs', String(Math.round(clampNum(patch.t2OffsetMs, -500, 500, 0))));
+  }
+  if (patch.t3OffsetMs !== undefined) {
+    upsert.run('t3OffsetMs', String(Math.round(clampNum(patch.t3OffsetMs, -500, 500, 0))));
+  }
+  if (patch.autoDeleteUnreviewedOnExit !== undefined) {
+    upsert.run('autoDeleteUnreviewedOnExit', String(Boolean(patch.autoDeleteUnreviewedOnExit)));
+  }
+  if (patch.autoExpireUnreviewed7d !== undefined) {
+    upsert.run('autoExpireUnreviewed7d', String(Boolean(patch.autoExpireUnreviewed7d)));
+  }
+  if (patch.autoCheckUpdates !== undefined) {
+    upsert.run('autoCheckUpdates', String(Boolean(patch.autoCheckUpdates)));
+  }
+  if (patch.autoDownloadUpdates !== undefined) {
+    upsert.run('autoDownloadUpdates', String(Boolean(patch.autoDownloadUpdates)));
   }
   const stringKeys = [
     'ramDiskPath',
@@ -1064,6 +1366,126 @@ export function updateAiHighlightDetails(
       id,
     );
   return getAiHighlight(id);
+}
+
+export function getClipEdit(clipId: number): ClipEditState | null {
+  const row = getDb()
+    .prepare('SELECT * FROM clip_edits WHERE clip_id = ?')
+    .get(clipId) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  const inSec = Number(row.in_sec ?? 0);
+  const outSec = Number(row.out_sec ?? 0);
+  const volT1 = Number(row.vol_t1 ?? 1);
+  const volT2 = Number(row.vol_t2 ?? 1);
+  const volT3 = Number(row.vol_t3 ?? 1);
+  const muteT1 = Boolean(row.mute_t1);
+  const muteT2 = Boolean(row.mute_t2);
+  const muteT3 = Boolean(row.mute_t3);
+  const recipe = safeParseJson<Partial<ClipEditState>>(String(row.recipe_json ?? '{}'), {});
+
+  const defaultSegments: ClipEditSegment[] =
+    outSec > inSec ? [{ id: 'seg-1', startSec: inSec, endSec: outSec }] : [];
+  const keptSegments =
+    Array.isArray(recipe.keptSegments) && recipe.keptSegments.length > 0
+      ? recipe.keptSegments
+      : defaultSegments;
+  const audioTracks =
+    Array.isArray(recipe.audioTracks) && recipe.audioTracks.length > 0
+      ? recipe.audioTracks
+      : [
+          { index: 0, label: 'Game (Track 1)', volume: volT1, muted: muteT1 },
+          { index: 1, label: 'Discord (Track 2)', volume: volT2, muted: muteT2 },
+          { index: 2, label: 'Mic (Track 3)', volume: volT3, muted: muteT3 },
+        ];
+  const textOverlays = Array.isArray(recipe.textOverlays) ? recipe.textOverlays : [];
+  const targetAspect = recipe.targetAspect === '16:9' ? '16:9' : '9:16';
+
+  return {
+    clipId: Number(row.clip_id),
+    keptSegments,
+    audioTracks,
+    textOverlays,
+    targetAspect,
+    inSec,
+    outSec,
+    cuts: safeParseJson<Array<{ startSec: number; endSec: number }>>(String(row.cuts_json ?? '[]'), []),
+    volT1,
+    volT2,
+    volT3,
+    muteT1,
+    muteT2,
+    muteT3,
+    overlayText: String(row.overlay_text ?? ''),
+    overlayPos: (row.overlay_pos === 'top' || row.overlay_pos === 'center' ? row.overlay_pos : 'bottom'),
+    overlayFont: (row.overlay_font as WatermarkFont) || 'Inter',
+    overlayColor: String(row.overlay_color ?? '#FFFFFF'),
+    updatedAt: String(row.updated_at ?? ''),
+  };
+}
+
+export function saveClipEdit(state: Omit<ClipEditState, 'updatedAt'>): ClipEditState {
+  const now = new Date().toISOString();
+  const keptSegments =
+    Array.isArray(state.keptSegments) && state.keptSegments.length > 0
+      ? state.keptSegments
+      : [{ id: 'seg-1', startSec: state.inSec, endSec: Math.max(state.inSec + 0.5, state.outSec) }];
+  const audioTracks =
+    Array.isArray(state.audioTracks) && state.audioTracks.length > 0
+      ? state.audioTracks
+      : [
+          { index: 0, label: 'Game (Track 1)', volume: state.volT1 ?? 1, muted: Boolean(state.muteT1) },
+          { index: 1, label: 'Discord (Track 2)', volume: state.volT2 ?? 1, muted: Boolean(state.muteT2) },
+          { index: 2, label: 'Mic (Track 3)', volume: state.volT3 ?? 1, muted: Boolean(state.muteT3) },
+        ];
+  const recipeJson = JSON.stringify({
+    keptSegments,
+    audioTracks,
+    textOverlays: state.textOverlays ?? [],
+    targetAspect: state.targetAspect === '16:9' ? '16:9' : '9:16',
+  });
+  getDb()
+    .prepare(
+      `INSERT INTO clip_edits (
+        clip_id, in_sec, out_sec, cuts_json,
+        vol_t1, vol_t2, vol_t3, mute_t1, mute_t2, mute_t3,
+        overlay_text, overlay_pos, overlay_font, overlay_color, recipe_json, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(clip_id) DO UPDATE SET
+        in_sec = excluded.in_sec,
+        out_sec = excluded.out_sec,
+        cuts_json = excluded.cuts_json,
+        vol_t1 = excluded.vol_t1,
+        vol_t2 = excluded.vol_t2,
+        vol_t3 = excluded.vol_t3,
+        mute_t1 = excluded.mute_t1,
+        mute_t2 = excluded.mute_t2,
+        mute_t3 = excluded.mute_t3,
+        overlay_text = excluded.overlay_text,
+        overlay_pos = excluded.overlay_pos,
+        overlay_font = excluded.overlay_font,
+        overlay_color = excluded.overlay_color,
+        recipe_json = excluded.recipe_json,
+        updated_at = excluded.updated_at`,
+    )
+    .run(
+      state.clipId,
+      state.inSec,
+      state.outSec,
+      JSON.stringify(state.cuts ?? []),
+      state.volT1,
+      state.volT2,
+      state.volT3,
+      state.muteT1 ? 1 : 0,
+      state.muteT2 ? 1 : 0,
+      state.muteT3 ? 1 : 0,
+      state.overlayText ?? '',
+      state.overlayPos ?? 'bottom',
+      state.overlayFont ?? 'Inter',
+      state.overlayColor ?? '#FFFFFF',
+      recipeJson,
+      now,
+    );
+  return { ...state, keptSegments, audioTracks, updatedAt: now };
 }
 
 function safeParseJson<T>(raw: string, fallback: T): T {

@@ -1,53 +1,37 @@
-# ComboCut (v0.2.0 Public Beta)
+# ComboCut (v0.3.0 Public Beta)
 
-An open-source (MIT License), **100% local, zero-cost** Windows 10/11 live broadcast router, rolling DVR clipper, autonomous AI highlight assistant, and 9:16 short-form mini-editor — a free local alternative to Grabyo and Medal.
+An open-source (MIT License), **100% local, zero-cost** Windows 10/11 live broadcast router, rolling DVR clipper, AI highlight assistant, and short-form clip editor — a free local alternative to Grabyo and Medal.
 
-- **100% Local & $0 Forever:** No cloud servers, no subscriptions, no forced watermarks, no telemetry. Everything runs on your own Windows PC.
-- **2018+ GPU Accelerated:** Auto-detects `h264_nvenc` (NVIDIA RTX 20-series+), `h264_amf` (AMD RX 5000-series+), and `h264_qsv` (Intel), with `libx264` CPU fallback.
-- **Single- & Multi-Track Audio Ready:** Works out-of-the-box with **On-Air OBS/RTMP** streams, and includes native Windows WASAPI Shared Mode 3-track separation (**Game/System**, **Discord/Party Chat**, **Microphone**) without virtual audio cables.
-- **Built-In Auto-Updater:** Checks `github.com/R4veZer0/ComboCut` Releases and Pre-releases for updates.
-
-> **v0.2.0 Mode Note:** **On-Air (OBS / RTMP)** is the primary recommended workflow for v0.2.0. **Off-Air** single-PC capture is included as a **v0.3.0 Preview**.
+- **100% Local & $0 Forever:** No cloud servers, no subscriptions, no forced branding, no telemetry.
+- **2018+ GPU Accelerated:** Auto-detects `h264_nvenc` (NVIDIA RTX 20+), `h264_amf` (AMD RX 5000+), and `h264_qsv` (Intel), with `libx264` CPU fallback, plus Windows DirectML (`onnxruntime-node`) visual AI and Whisper GPU/CPU transcription.
+- **3-Track Audio Without Virtual Cables:** Separates **Game/System**, **Discord/Party Chat**, and **Microphone** using native Windows WASAPI Shared Mode.
 
 ---
 
 ## Features at a Glance
 
-### 1. Live Broadcast Router & Multi-Destination Restreaming
-- **Instant On-Air Standby:** Boots directly into On-Air mode with live standby bars & tone and switches automatically the moment OBS connects to `rtmp://127.0.0.1:1935/live/program`.
-- **Simultaneous Restreaming:** Ingest once from OBS and relay via isolated FFmpeg `-c copy` workers to **Twitch**, **YouTube Live**, **Kick**, and custom RTMPS endpoints (with optional `1080p60` GPU downscale for Twitch when streaming `1440p`/`4K`).
-- **OBS WebSocket v5 Integration (`ws://127.0.0.1:4455`):** Automatically logs scene switches as timeline markers and imports your exact facecam transform coordinates with **Import Cam from OBS**.
-
-### 2. Self-Pruning Rolling DVR Buffer & Instant Pinning
-- **2-Second HLS Ring Buffer:** Continuously buffers the last 15–30 minutes (with an automatic 6-minute floor when AI is active, plus an optional **RAM-Only Buffer** toggle for 32 GB+ PCs).
-- **Protected Instant Highlights:** Hit **Mark Highlight** (or your global hotkey) anytime to lock a protected slice into `/pinned` so it survives buffer rotation.
-
-### 3. Autonomous Multi-Modal AI Highlight Funnel
-- **Vocal-Frequency Isolation (`300Hz–3400Hz`) + 25th-Percentile Quiet Floor:** Separates human voice commentary, callouts, and laughter from loud FPS gunfire/explosions using a rolling 60-second 25th-percentile noise floor so intense combat never desensitizes triggers.
-- **Slice-First Architecture:** Triggers clip creation immediately when Stage-1 (Vocal + Full-Audio + Visual + Chat) crosses your threshold, slicing `12s` pre-peak to `8s` post-peak (or tracing back up to `180s` for `>= 20s` sustained stories/jokes), then runs GPU `whisper.cpp` asynchronously on the finished `.mp4`.
-- **Pre-Bundled Vision Engine (`vision_model_quantized.onnx`):** Ships with Center Combat Zone & Kill-Feed/HUD delta scoring (`0.00–0.70`) plus CLIP ONNX semantic boost (`DirectML` / `CPU` / `WASM` automatic fallback) and a UI **Retry** button.
-- **Hardware-Aware Modes & Sensitivity Presets:**
-  - Modes: **Audio + Visual**, **Audio Only**, **Visual Only**, or **Off (Manual Only)** with live VRAM/GPU footprint badges.
-  - Sensitivity: **High Recall (`0.85`)**, **Balanced (`1.05`)**, and **Strict (`1.25`)**.
-- **AI Approval Queue & Dynamic Summaries:** Live telemetry readout (`Aud | Voc | Vis -> Score / Threshold`), in-app clip preview, 25+ moment taxonomy tags, 1-sentence AI summaries (with optional local Ollama / LM Studio refinement), and 1-click **Approve & Load**, **Quick Auto-Export**, or **Dismiss** (which adapts local SQLite preference weights).
-
-### 4. Dual-Viewport 9:16 Cropper & Studio Mini-Editor
-- **Side-by-Side `16:9` Source & `9:16` Vertical Preview:** Draggable Gameplay + Facecam boxes, **Import Cam from OBS**, and **TikTok / Shorts / Reels / Universal** safe-zone overlays.
-- **3-Track Audio Mixer & GPU Captions:** Independent Game / Discord / Mic levels with `-14 LUFS` normalization and speaker-aware burned-in captions.
-- **Studio Mini-Editor:** Stacked multi-track timeline (Gameplay, Facecam, Captions, Text/PNG Overlays, SFX), blade split (`Ctrl+K`), keyframed punch-in zooms, speed ramps, color presets, persistent brand watermark, and single-pass FFmpeg `filter_complex` GPU export.
+- **On-Air Live Broadcast Router & Multi-Destination Restreaming:** Always boots into On-Air Live Standby (`rtmp://127.0.0.1:1935/live/program`) and relays simultaneously to **Twitch**, **YouTube Live**, **Kick**, and custom RTMPS endpoints (with optional `1080p60` GPU downscale for Twitch when streaming `1440p`/`4K`).
+- **Rebuilt Off-Air Capture Engine & Facecam Studio (Zero-OBS):** Instant `<100ms` 60 FPS canvas preview via Electron `desktopCapturer` + `getUserMedia`, zero-restart source hot-swapping, cached DirectShow capability probing (fixing USB webcam MJPEG capture alongside capture cards), and interactive Facecam Studio (drag/resize, corner presets, zoom crop, horizontal mirror, and Rectangle/Rounded/Circle shapes).
+- **Hardware-Aware AI Highlight Funnel & Dynamic Clipping:**
+  - **4 AI Modes:** `Audio + Visual`, `Audio Only`, `Visual Only`, and `Off (Manual Only)` with live VRAM/GPU footprint readouts.
+  - **Event-Gated DirectML + HUD Visual AI & Vocal-Bandpass Audio:** Scores 2s DVR chunks cleanly, slices dynamic 15s–180s narrative/action arcs, generates 25+ moment taxonomy tags and 1-sentence summaries, and supports in-app **Queue Preview** with `-5s`/`+5s` quick trim nudges.
+- **Custom Watermark Studio:** Upload transparent `.png`/`.webp` creator logos, choose bundled or custom `.ttf`/`.otf` fonts, configure Drop Shadow or Rounded Pill backdrops, and set independent `16:9` and `9:16` safe-zone positions with exact preview-to-export parity.
+- **Clip Editor (Phase 1 Foundation):** Frame-accurate timeline scrubber with audio waveform, In/Out trim handles, Split & Delete gap-closing, 3-track audio volume/mute mixer, static text overlays, and non-destructive GPU `.mp4` export.
+- **Responsive Dual-Viewport Stage & Zero-Bloat StorageManager:** Dynamic `16:9` + `9:16` preview scaling for any window size, plus automatic startup/quit buffer cleanup so temporary `.ts` segments and render caches never accumulate on disk.
+- **Single-EXE In-Place Auto-Updater:** Checks GitHub Releases & Pre-Releases (`R4veZer0/ComboCut`) automatically and upgrades in place while preserving `studio.db`, models, and custom watermarks.
 
 ---
 
 ## 1. Download & Install (Windows 10/11 x64)
 
-1. Go to the **[Releases page](https://github.com/R4veZer0/ComboCut/releases)** and download **`ComboCut-Setup.exe`**.
+1. Go to the **[Releases page](https://github.com/R4veZer0/ComboCut/releases)** and download **ONLY `ComboCut-Setup.exe`** (ignore `.blockmap`, `latest.yml`, and `SHA256SUMS.txt` unless verifying hashes).
 2. *(Optional)* Download **`SHA256SUMS.txt`** from the same release and verify your download in PowerShell:
    ```powershell
    Get-FileHash .\ComboCut-Setup.exe -Algorithm SHA256
    ```
    Confirm the hash matches `SHA256SUMS.txt`.
-3. Double-click **`ComboCut-Setup.exe`** to install (or upgrade an existing installation in-place).
-4. **Windows SmartScreen Notice:** Because Public Beta `v0.2.0` is unsigned while awaiting **SignPath Foundation** open-source code-signing approval, Windows may show *"Windows protected your PC"*:
+3. Double-click **`ComboCut-Setup.exe`** to install or **upgrade an existing `v0.2.0` installation in place** (your `studio.db`, learned AI weights, models, and watermarks are preserved).
+4. **Windows SmartScreen Notice:** Because Public Beta builds are unsigned while awaiting **SignPath Foundation** open-source code-signing approval, Windows may show *"Windows protected your PC"*:
    - Click **More info**
    - Click **Run anyway**
 5. Launch **ComboCut** from your Desktop or Start Menu shortcut.
@@ -65,14 +49,11 @@ An open-source (MIT License), **100% local, zero-cost** Windows 10/11 live broad
 6. *(Optional)* Enable **Tools -> WebSocket Server Settings** on port **`4455`** so ComboCut can auto-log scene switches as timeline markers and import your facecam box with **Import Cam from OBS**.
 7. *(Optional Clean Feeds)* Send an uncropped facecam to `rtmp://127.0.0.1:1935/live/cam` or HUD-free gameplay to `rtmp://127.0.0.1:1935/live/clean`.
 
-### Option B: Single-PC Gaming Without OBS (Off-Air — v0.3.0 Preview)
+### Option B: Single-PC & Capture Card Without OBS (Off-Air)
 1. Switch the top bar in ComboCut to **Off-Air**.
-2. Select your capture source (**Desktop Screen DXGI** or **Capture Card** + optional **Facecam**) and click **Start Off-Air Capture**.
-3. ComboCut records 3 separate Windows audio tracks (**Game**, **Discord**, **Mic**) with no virtual cables needed.
-
-### Option C: Dual-PC & Elgato / Capture Card Setup
-- **Capture Card on Stream PC:** Connect your Elgato, AVerMedia, or UVC capture card, switch ComboCut to **Off-Air**, and select your DirectShow (`dshow`) device. ComboCut automatically releases the capture-card handle the instant OBS connects to `/live/program`.
-- **Gaming PC OBS -> Stream PC ComboCut (Over LAN):** On your Gaming PC's OBS Stream settings, replace `127.0.0.1` with your Stream PC's local IP address (for example, `rtmp://192.168.1.50:1935/live`) and allow TCP port `1935` through Windows Firewall on the Stream PC.
+2. Select your monitor/window or DirectShow capture card (plus optional USB Facecam) for instant 60 FPS canvas preview.
+3. Configure Track 1 (**Game**), Track 2 (**Discord**), and Track 3 (**Mic**), then click **Start Off-Air Capture**.
+4. Click **Mark Highlight** (or press `F9` / `Ctrl+Shift+H`) anytime to pin the last 45–90 seconds, or let the AI Approval Queue auto-detect highlights.
 
 ---
 
@@ -80,9 +61,12 @@ An open-source (MIT License), **100% local, zero-cost** Windows 10/11 live broad
 
 | Shortcut | Action |
 | :--- | :--- |
+| `F9` / `Ctrl + Shift + H` | Global Highlight Pin |
 | `J` / `K` / `L` | Shuttle backward / pause / forward |
 | `I` / `O` | Set clip In and Out points |
-| `Ctrl + K` | Blade split active track in Studio Mini-Editor |
+| `S` | Split clip at playhead (Clip Editor) |
+| `Delete` / `Backspace` | Delete selected segment (Clip Editor) |
+| `Ctrl + Z` / `Ctrl + Y` | Undo / Redo (Clip Editor) |
 | `Space` | Play / Pause preview |
 
 ---

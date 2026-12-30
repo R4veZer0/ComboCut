@@ -96,14 +96,150 @@ export interface OffAirFacecamConfig {
 }
 
 export const DEFAULT_OFF_AIR_FACECAM: OffAirFacecamConfig = {
-  x: 0.73,
+  x: 0.74,
   y: 0.68,
-  widthPct: 25,
+  widthPct: 24,
   zoom: 1.0,
   mirror: false,
   shape: 'rounded',
   border: true,
 };
+
+export type WatermarkFont =
+  | 'Inter'
+  | 'Montserrat'
+  | 'Bebas Neue'
+  | 'JetBrains Mono'
+  | 'Space Grotesk'
+  | 'Impact'
+  | 'Consolas'
+  | 'Arial Black';
+export type WatermarkBackdrop = 'none' | 'shadow' | 'pill';
+export type WatermarkMode = 'off' | 'text' | 'logo' | 'logo_text';
+export type WatermarkLayout = 'horizontal' | 'stacked';
+export type WatermarkAnchor = 'tl' | 'tr' | 'bl' | 'br';
+
+export interface WatermarkViewportLayout {
+  x: number;
+  y: number;
+  anchor: WatermarkAnchor;
+  scale: number;
+  opacity: number;
+}
+
+export interface WatermarkConfig {
+  mode: WatermarkMode;
+  text: string;
+  fontFamily: WatermarkFont;
+  textColor: string;
+  layout: WatermarkLayout;
+  logoTextGap: number;
+  backdrop: WatermarkBackdrop;
+  backdropColor: string;
+  backdropOpacity: number;
+  pillPadding: number;
+  pillRadius: number;
+  layout16x9: WatermarkViewportLayout;
+  layout9x16: WatermarkViewportLayout;
+  activeLogoPath: string;
+  activeFontFile: string;
+  logoFilename: string;
+  scale: number;
+  opacity: number;
+  pos16x9: { x: number; y: number };
+  pos9x16: { x: number; y: number };
+}
+
+export const DEFAULT_WATERMARK_CONFIG: WatermarkConfig = {
+  mode: 'text',
+  text: '@ComboCut',
+  fontFamily: 'Inter',
+  textColor: '#FFFFFF',
+  layout: 'horizontal',
+  logoTextGap: 8,
+  backdrop: 'shadow',
+  backdropColor: '#000000',
+  backdropOpacity: 0.55,
+  pillPadding: 10,
+  pillRadius: 12,
+  layout16x9: { x: 0.03, y: 0.04, anchor: 'tl', scale: 1.0, opacity: 0.9 },
+  layout9x16: { x: 0.06, y: 0.06, anchor: 'tl', scale: 1.0, opacity: 0.9 },
+  activeLogoPath: '',
+  activeFontFile: '',
+  logoFilename: '',
+  scale: 1.0,
+  opacity: 0.9,
+  pos16x9: { x: 0.03, y: 0.04 },
+  pos9x16: { x: 0.06, y: 0.06 },
+};
+
+export interface ClipEditSegment {
+  id: string;
+  startSec: number;
+  endSec: number;
+}
+
+export interface ClipAudioTrackEdit {
+  index: number;
+  label: string;
+  volume: number;
+  muted: boolean;
+}
+
+export interface ClipTextOverlay {
+  id: string;
+  text: string;
+  startSec: number;
+  endSec: number;
+  x: number;
+  y: number;
+  fontFamily: WatermarkFont;
+  fontSize: number;
+  color: string;
+  backdrop: WatermarkBackdrop;
+  backdropColor: string;
+  backdropOpacity: number;
+}
+
+export interface ClipEditState {
+  clipId: number;
+  keptSegments: ClipEditSegment[];
+  audioTracks: ClipAudioTrackEdit[];
+  textOverlays: ClipTextOverlay[];
+  targetAspect: '16:9' | '9:16';
+  inSec: number;
+  outSec: number;
+  cuts: Array<{ startSec: number; endSec: number }>;
+  volT1: number;
+  volT2: number;
+  volT3: number;
+  muteT1: boolean;
+  muteT2: boolean;
+  muteT3: boolean;
+  overlayText: string;
+  overlayPos: 'top' | 'center' | 'bottom';
+  overlayFont: WatermarkFont;
+  overlayColor: string;
+  updatedAt: string;
+}
+
+export interface RenderJobStatus {
+  jobId: string;
+  clipId: number;
+  status: 'running' | 'done' | 'error' | 'cancelled';
+  progressPct: number;
+  filename?: string;
+  exportPath?: string;
+  downloadUrl?: string;
+  error?: string;
+}
+
+export interface DesktopCaptureSource {
+  id: string;
+  name: string;
+  displayId: string;
+  thumbnailDataUrl: string;
+}
 
 export interface AppSettings {
   bufferMinutes: number;
@@ -129,6 +265,14 @@ export interface AppSettings {
   aiSensitivity?: AiSensitivity;
   aiMaxClipSec?: number;
   brandWatermark?: string;
+  watermarkConfig?: WatermarkConfig;
+  t1OffsetMs?: number;
+  t2OffsetMs?: number;
+  t3OffsetMs?: number;
+  autoDeleteUnreviewedOnExit?: boolean;
+  autoExpireUnreviewed7d?: boolean;
+  autoCheckUpdates?: boolean;
+  autoDownloadUpdates?: boolean;
   offAirFacecam?: OffAirFacecamConfig;
 }
 
@@ -291,6 +435,14 @@ export interface DvrRetentionStats {
   lowDiskWarning: boolean;
 }
 
+export interface StorageBreakdown {
+  appCacheBytes: number;
+  aiModelsBytes: number;
+  pendingQueueBytes: number;
+  bufferDir: string;
+  pendingQueueCount: number;
+}
+
 export interface WhisperModelInfo {
   id: WhisperModelId;
   label: string;
@@ -371,9 +523,17 @@ export interface ControlRoomState {
 
 export interface DesktopUpdateStatus {
   state: 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'up-to-date' | 'error';
+  currentVersion: string;
+  availableVersion?: string;
   version?: string;
+  releaseNotes?: string;
   percent?: number;
+  bytesPerSecond?: number;
+  transferred?: number;
+  total?: number;
+  error?: string;
   message: string;
+  releaseUrl: string;
 }
 
 declare global {
@@ -381,9 +541,14 @@ declare global {
     combocutDesktop?: {
       isDesktop: boolean;
       checkForUpdates: () => Promise<DesktopUpdateStatus>;
+      downloadUpdate?: () => Promise<DesktopUpdateStatus>;
+      getUpdateStatus?: () => Promise<DesktopUpdateStatus>;
+      setUpdatePrefs?: (prefs: { autoCheckUpdates?: boolean; autoDownloadUpdates?: boolean }) => Promise<void>;
       installUpdate: () => Promise<void>;
+      openExternal?: (url: string) => Promise<void>;
       selectDirectory?: (defaultPath?: string) => Promise<string | null>;
       openFolder?: (targetPath: string) => Promise<string>;
+      getCaptureSources?: () => Promise<DesktopCaptureSource[]>;
       submitFeedback?: (payload: {
         category: string;
         details: string;

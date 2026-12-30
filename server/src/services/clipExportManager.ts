@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { BINS, ROOT_DIR, ensureRuntimeDirs, resolveBufferDir, resolveExportsDir } from '../config/paths.js';
+import { BINS, ROOT_DIR, TEMP_DIR, WATERMARKS_DIR, WATERMARK_FONTS_DIR, ensureRuntimeDirs, resolveBufferDir, resolveExportsDir } from '../config/paths.js';
 import { getPinnedClip, getSettings, type LayoutMode, type NormalizedRect, type SubtitleCue } from '../db/database.js';
 import { getCachedGpuEncoder } from './gpuDetector.js';
 import { buildSrtContent, writeStyledAssFile, type SubtitleStyle } from './subtitleService.js';
@@ -28,6 +28,8 @@ export interface ClipExportRequest {
   subtitleCues?: SubtitleCue[];
   subtitleStyle?: SubtitleStyle;
   watermarkText?: string;
+  watermarkCompositePng?: string;
+  exportAspect?: '9:16' | '16:9';
   colorPreset?: 'none' | 'vibrant' | 'cinematic' | 'crisp';
   speed?: number;
   zoomScale?: number;
@@ -174,6 +176,36 @@ export class ClipExportManager extends EventEmitter {
     }
     args.push('-i', inputPath);
 
+    const wm = getSettings().watermarkConfig;
+    const is16x9 = req.exportAspect === '16:9';
+    const wmVp = is16x9 ? wm.layout16x9 : wm.layout9x16;
+    let tempBadgePath: string | null = null;
+    let tempWmTextPath: string | null = null;
+
+    if (wm.mode !== 'off' && req.watermarkCompositePng) {
+      const b64 = req.watermarkCompositePng.includes(',')
+        ? req.watermarkCompositePng.split(',')[1]
+        : req.watermarkCompositePng;
+      if (b64) {
+        fs.mkdirSync(TEMP_DIR, { recursive: true });
+        tempBadgePath = path.join(TEMP_DIR, `wm-badge-${Date.now()}.png`);
+        fs.writeFileSync(tempBadgePath, Buffer.from(b64, 'base64'));
+        args.push('-i', tempBadgePath);
+      }
+    }
+
+    const activeLogoFile = wm.activeLogoPath || wm.logoFilename;
+    const logoPath = activeLogoFile ? path.join(WATERMARKS_DIR, path.basename(activeLogoFile)) : '';
+    const hasLogoWm = Boolean(
+      !tempBadgePath &&
+        (wm.mode === 'logo' || wm.mode === 'logo_text') &&
+        logoPath &&
+        fs.existsSync(logoPath),
+    );
+    if (hasLogoWm) {
+      args.push('-i', logoPath);
+    }
+
     // Build single-pass filter_complex for 1080x1920 vertical output
     const filters: string[] = [];
     const gp = req.gameplayRect;
@@ -251,12 +283,51 @@ export class ClipExportManager extends EventEmitter {
       vLabel = 'vspeed';
     }
 
-    if (req.watermarkText && req.watermarkText.trim().length > 0) {
-      const safeWm = req.watermarkText.trim().replace(/[:'\\]/g, '');
-      filters.push(
-        `[${vLabel}]drawtext=text='${safeWm}':fontsize=34:fontcolor=white@0.75:box=1:boxcolor=black@0.35:x=40:y=40[vwm]`,
-      );
+    const targetW = is16x9 ? 1920 : 1080;
+    const targetH = is16x9 ? 1080 : 1920;
+    const wmX = Math.max(0, Math.round(targetW * wmVp.x));
+    const wmY = Math.max(0, Math.round(targetH * wmVp.y));
+
+    if (tempBadgePath) {
+      filters.push(`[${vLabel}][1:v]overlay=${wmX}:${wmY}[vwm]`);
       vLabel = 'vwm';
+    } else if (wm.mode !== 'off') {
+      const wmText = (req.watermarkText ?? wm.text ?? '').trim();
+      const showText = (wm.mode === 'text' || wm.mode === 'logo_text') && wmText.length > 0;
+      if (hasLogoWm) {
+        const logoW = Math.max(36, Math.round(96 * wmVp.scale));
+        filters.push(
+          `[1:v]scale=${logoW}:-1,format=rgba,colorchannelmixer=aa=${wmVp.opacity.toFixed(2)}[wmlogo]`,
+        );
+        filters.push(`[${vLabel}][wmlogo]overlay=${wmX}:${wmY}[vwm_logo]`);
+        vLabel = 'vwm_logo';
+      }
+      if (showText) {
+        fs.mkdirSync(TEMP_DIR, { recursive: true });
+        tempWmTextPath = path.join(TEMP_DIR, `wm-text-${Date.now()}.txt`);
+        fs.writeFileSync(tempWmTextPath, wmText, 'utf8');
+        const escapedTextFile = tempWmTextPath.replace(/\\/g, '/').replace(/:/g, '\\:');
+        const customFontPath = wm.activeFontFile
+          ? path.join(WATERMARK_FONTS_DIR, path.basename(wm.activeFontFile))
+          : '';
+        const fontOpt =
+          customFontPath && fs.existsSync(customFontPath)
+            ? `:fontfile='${customFontPath.replace(/\\/g, '/').replace(/:/g, '\\:')}'`
+            : `:font='${wm.fontFamily}'`;
+        const textX = hasLogoWm ? wmX + Math.round(104 * wmVp.scale) : wmX;
+        const textY = hasLogoWm ? wmY + Math.round(16 * wmVp.scale) : wmY;
+        const fontSize = Math.max(18, Math.round(32 * wmVp.scale));
+        const backdropOpt =
+          wm.backdrop === 'pill'
+            ? `:box=1:boxcolor=${wm.backdropColor}@${wm.backdropOpacity.toFixed(2)}:boxborderw=${Math.round(wm.pillPadding)}`
+            : wm.backdrop === 'shadow'
+              ? `:shadowx=2:shadowy=2:shadowcolor=${wm.backdropColor}@${Math.max(0.4, wm.backdropOpacity).toFixed(2)}`
+              : '';
+        filters.push(
+          `[${vLabel}]drawtext=textfile='${escapedTextFile}'${fontOpt}:fontsize=${fontSize}:fontcolor=${wm.textColor}@${wmVp.opacity.toFixed(2)}${backdropOpt}:x=${textX}:y=${textY}[vwm]`,
+        );
+        vLabel = 'vwm';
+      }
     }
 
     const rawCues =
@@ -351,6 +422,8 @@ export class ClipExportManager extends EventEmitter {
     } finally {
       if (concatListPath) fs.rmSync(concatListPath, { force: true });
       if (tempAssPath) fs.rmSync(tempAssPath, { force: true });
+      if (tempBadgePath) fs.rmSync(tempBadgePath, { force: true });
+      if (tempWmTextPath) fs.rmSync(tempWmTextPath, { force: true });
     }
 
     const clipLabel = req.pinnedClipId ? getPinnedClip(req.pinnedClipId)?.triggerLabel : undefined;
