@@ -1,9 +1,6 @@
 name: Release Windows x64 Installer
 
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
 
 permissions:
@@ -15,16 +12,23 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: 'npm'
 
       - name: Install dependencies
         run: cmd /c npm ci
+
+      # Note: build-resources/icon.ico is gitignored; provide it if triggering workflow_dispatch manually.
+      - name: Ensure bin and model directories & download vision model
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path bin, build-resources\models | Out-Null
+          cmd /c node scripts/download-vision-model.mjs
 
       - name: Compile 3-track WASAPI audio helper
         run: cmd /c npm run build:wasapi
@@ -39,17 +43,17 @@ jobs:
         shell: pwsh
         run: |
           cd release
-          Get-FileHash ComboCut-Setup*.exe,*.blockmap,latest.yml -Algorithm SHA256 | ForEach-Object {
+          Get-FileHash ComboCut-Setup.exe -Algorithm SHA256 | ForEach-Object {
             "$($_.Hash.ToLower())  $([System.IO.Path]::GetFileName($_.Path))"
           } | Out-File -Encoding ascii SHA256SUMS.txt
           Get-Content SHA256SUMS.txt
 
       - name: Upload unsigned installer artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: combocut-windows-unsigned
           path: |
-            release/ComboCut-Setup*.exe
+            release/ComboCut-Setup.exe
             release/*.blockmap
             release/latest.yml
             release/SHA256SUMS.txt
@@ -60,7 +64,7 @@ jobs:
           draft: true
           prerelease: true
           files: |
-            release/ComboCut-Setup*.exe
+            release/ComboCut-Setup.exe
             release/*.blockmap
             release/latest.yml
             release/SHA256SUMS.txt
